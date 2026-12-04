@@ -30,24 +30,19 @@
   const HORIZON = 730;
 
   // ---- Starter data (editable in Settings; NOT live prices) ----
-  const RATE_SEEDS = { USD: 1, AUD: 1.5, EUR: 0.92, GBP: 0.79, CLP: 950, CNY: 7.2, JPY: 150, THB: 35, VND: 25000,
-    IDR: 16000, MYR: 4.5, SGD: 1.35, KRW: 1350, TWD: 32, INR: 84, PHP: 57, NZD: 1.65, TRY: 35, MAD: 10, EGP: 50,
-    MXN: 18, PEN: 3.75, ARS: 1000, COP: 4100, BOB: 6.9, BRL: 5.5, CAD: 1.37, CHF: 0.88, HKD: 7.8 };
+  // Rates are stored as units of that currency per 1 USD (the screens show them as "1 CNY = x AUD").
+  // Values below come from 1 AUD = 0.662 USD, 4.41 CNY, 690 CLP, 106.5 JPY, 880 KRW. Check them against your bank or Alipay.
+  const RATE_SEEDS = { USD: 1, AUD: 1.511, CNY: 6.662, CLP: 1042.3, JPY: 160.88, KRW: 1329.3 };
+  const KEEP_CUR = ['AUD', 'USD', 'CNY', 'CLP', 'JPY', 'KRW'];
   const P = (food, accommodation, local, activities, other) => ({ cur: 'USD', food, accommodation, local, activities, other });
-  // USD per day (accommodation per night), rough budget-to-mid backpacker level
+  // USD per day (accommodation per night). Starter estimates from public traveller averages, not live prices.
   const DEST_SEEDS = {
-    Thailand: P(12, 14, 4, 7, 3), Vietnam: P(10, 12, 3, 6, 3), Cambodia: P(10, 11, 4, 8, 3), Laos: P(10, 12, 4, 6, 3),
-    Indonesia: P(11, 15, 4, 8, 3), Malaysia: P(11, 15, 4, 6, 3), Philippines: P(12, 14, 4, 8, 3), Singapore: P(25, 35, 6, 12, 5),
-    Japan: P(28, 35, 10, 10, 4), 'South Korea': P(22, 30, 7, 9, 4), China: P(14, 22, 5, 8, 3), Taiwan: P(15, 22, 5, 7, 3),
-    India: P(8, 10, 3, 6, 3), Nepal: P(8, 8, 3, 6, 3), 'Sri Lanka': P(9, 12, 4, 7, 3),
-    Australia: P(38, 45, 10, 15, 6), 'New Zealand': P(35, 45, 12, 18, 6),
-    Germany: P(28, 38, 8, 10, 4), France: P(30, 40, 8, 10, 4), Spain: P(25, 32, 6, 9, 4), Italy: P(28, 38, 7, 10, 4),
-    Portugal: P(22, 28, 5, 8, 4), 'United Kingdom': P(33, 45, 12, 12, 5), Netherlands: P(30, 42, 9, 10, 4),
-    Greece: P(25, 32, 6, 9, 4), Croatia: P(25, 32, 6, 9, 4), Turkey: P(15, 20, 4, 8, 3), Morocco: P(12, 15, 4, 7, 3),
-    Egypt: P(10, 14, 4, 8, 3), 'United States': P(40, 55, 12, 15, 6), Mexico: P(17, 20, 5, 9, 3), Peru: P(14, 15, 5, 12, 3),
-    Chile: P(22, 25, 6, 12, 4), Argentina: P(18, 20, 5, 10, 3), Colombia: P(14, 16, 4, 9, 3), Bolivia: P(10, 12, 3, 8, 3),
-    Brazil: P(18, 20, 5, 10, 3)
+    Japan: P(25, 32, 10, 8, 4), 'South Korea': P(24, 30, 12, 8, 4), China: P(18, 15, 15, 8, 3),
+    Australia: P(30, 28, 8, 18, 6), Chile: P(16, 20, 12, 10, 4)
   };
+  // Starter prices of the first version, used only to recognise untouched values when migrating.
+  const OLD_PRICES = { Japan: [28, 35, 10, 10, 4], 'South Korea': [22, 30, 7, 9, 4], China: [14, 22, 5, 8, 3], Australia: [38, 45, 10, 15, 6], Chile: [22, 25, 6, 12, 4] };
+  const OLD_COUNTRIES = 'Thailand,Vietnam,Cambodia,Laos,Indonesia,Malaysia,Philippines,Singapore,Taiwan,India,Nepal,Sri Lanka,New Zealand,Germany,France,Spain,Italy,Portugal,United Kingdom,Netherlands,Greece,Croatia,Turkey,Morocco,Egypt,United States,Mexico,Peru,Argentina,Colombia,Bolivia,Brazil'.split(',');
   const COUNTRY_CUR = { Thailand: 'THB', Vietnam: 'VND', Cambodia: 'USD', Indonesia: 'IDR', Malaysia: 'MYR', Philippines: 'PHP',
     Singapore: 'SGD', Japan: 'JPY', 'South Korea': 'KRW', China: 'CNY', Taiwan: 'TWD', India: 'INR', Australia: 'AUD',
     'New Zealand': 'NZD', Germany: 'EUR', France: 'EUR', Spain: 'EUR', Italy: 'EUR', Portugal: 'EUR', 'United Kingdom': 'GBP',
@@ -59,11 +54,27 @@
     return {
       mainCurrency: 'AUD', rates: Object.assign({}, RATE_SEEDS), ratesConfirmed: false,
       reserve: 0, window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
-      lastFullReconcile: null, activeTripId: null, destPrices: JSON.parse(JSON.stringify(DEST_SEEDS)), onboarded: false
+      lastFullReconcile: null, activeTripId: null, destPrices: JSON.parse(JSON.stringify(DEST_SEEDS)), onboarded: false, dataV: 2
     };
   }
   function emptyState() {
     return { settings: defaultSettings(), trips: [], stays: [], accounts: [], expenses: [], transfers: [], adjustments: [], bookings: [], reviews: [] };
+  }
+
+  // Upgrade settings saved by an older version. Returns true when something changed (then save the settings).
+  function migrate(S) {
+    const st = S.settings; if ((st.dataV || 1) >= 2) return false;
+    const keep = new Set(KEEP_CUR); keep.add(st.mainCurrency);
+    S.accounts.forEach((a) => keep.add(a.currency)); S.bookings.forEach((b) => keep.add(b.currency)); S.expenses.forEach((e) => keep.add(e.currency));
+    Object.keys(st.rates).forEach((c) => { if (!keep.has(c)) delete st.rates[c]; });
+    if (!st.ratesConfirmed) KEEP_CUR.forEach((c) => (st.rates[c] = RATE_SEEDS[c]));
+    const used = new Set(S.stays.map((x) => x.country));
+    OLD_COUNTRIES.forEach((c) => { if (!used.has(c)) delete st.destPrices[c]; });
+    Object.keys(OLD_PRICES).forEach((c) => {
+      const p = st.destPrices[c], o = OLD_PRICES[c];
+      if (p && [p.food, p.accommodation, p.local, p.activities, p.other].every((v, i) => v === o[i])) st.destPrices[c] = Object.assign({}, DEST_SEEDS[c]);
+    });
+    st.dataV = 2; return true;
   }
 
   // ---- Money ----
@@ -139,6 +150,37 @@
       add(b.checkIn, b.checkOut, toMain(S, b.total, b.currency));
     }
     return night;
+  }
+
+  // Every accommodation cost, one record per stay: paid bookings use what was really paid, pay-later bookings their price,
+  // loose accommodation expenses count too. A paid booking and its expense are never counted twice.
+  function accommodationRecords(S, includePlanned) {
+    const out = [];
+    const place = (from, tripId, city, country) => {
+      let c = city, k = country;
+      if (!c && !k) { const sy = stayFor(S, from, tripId); if (sy) { c = sy.city; k = sy.country; } }
+      return { city: c || null, country: k || null };
+    };
+    const tripOf = (from, id) => id || (activeTrip(S, from) || {}).id || null;
+    const byExp = {}; S.expenses.forEach((e) => (byExp[e.id] = e));
+    for (const b of S.bookings) {
+      if (b.category !== 'accommodation' || !b.checkIn || !b.checkOut) continue;
+      if (b.status === 'planned' && !includePlanned) continue;
+      const e = b.status === 'paid' && b.expenseId ? byExp[b.expenseId] : null;
+      const tripId = tripOf(b.checkIn, b.tripId);
+      out.push(Object.assign({ id: b.id, name: b.name, from: b.checkIn, to: b.checkOut, nights: nightsOf(b.checkIn, b.checkOut), main: e ? mainOf(S, e) : toMain(S, b.total, b.currency), status: b.status, tripId }, place(b.checkIn, tripId, b.city, b.country)));
+    }
+    for (const e of S.expenses) {
+      if (e.category !== 'accommodation' || e.bookingId) continue;
+      const from = e.from || e.date, to = e.to || addDays(from, 1), tripId = tripOf(from, e.tripId);
+      out.push(Object.assign({ id: e.id, name: e.note || 'Accommodation', from, to, nights: nightsOf(from, to), main: mainOf(S, e), status: 'paid', tripId }, place(from, tripId)));
+    }
+    return out;
+  }
+  function accommodationAverage(S, includePlanned) {
+    const r = accommodationRecords(S, includePlanned);
+    const nights = r.reduce((s, x) => s + x.nights, 0), total = r.reduce((s, x) => s + x.main, 0);
+    return { nights, total, perNight: nights ? total / nights : 0, count: r.length };
   }
 
   function buildDays(S, today) {
@@ -301,7 +343,7 @@
 
     return {
       today, trip, total, provisional, effective, reserve: st.reserve || 0, commitments, spendable,
-      daily: todayParts, dailyTotal: todayParts.total, rates: cur, disc,
+      daily: todayParts, dailyTotal: todayParts.total, rates: cur, disc, accAvg: accommodationAverage(S, includePlanned),
       daysNormal: normal.days, runOut: normal.runOut, unlimitedNormal: normal.unlimited,
       daysReserve: withReserve.days, runOutReserve: withReserve.runOut, unlimitedReserve: withReserve.unlimited,
       curve: normal.curve, unpaid, warnings, unrecordedDays: provRows.map((r) => r.date)
@@ -311,31 +353,38 @@
   // ---- Statistics (by country, city or trip) ----
   function stats(S, today, groupBy) {
     const rows = buildDays(S, today);
-    const keyOfRow = (r) => (groupBy === 'trip' ? (S.trips.find((t) => t.id === r.tripId) || {}).name : groupBy === 'city' ? (r.city ? r.city + (r.country ? ', ' + r.country : '') : null) : r.country) || 'Unassigned';
+    const inc = S.settings.includePlanned !== false;
+    const cityKey = (c, k) => (c ? c + (k ? ', ' + k : '') : null);
+    const tripName = (id) => (S.trips.find((t) => t.id === id) || {}).name;
+    const keyOfRow = (r) => (groupBy === 'trip' ? tripName(r.tripId) : groupBy === 'city' ? cityKey(r.city, r.country) : r.country) || 'Unassigned';
     const groups = {};
-    const g = (k) => (groups[k] = groups[k] || { key: k, days: 0, loggedDays: 0, accNights: 0, total: 0, totals: {}, _sum: {}, _acc: 0 });
+    const g = (k) => (groups[k] = groups[k] || { key: k, days: 0, loggedDays: 0, nights: 0, total: 0, totals: {}, _sum: {}, _acc: 0 });
     for (const r of rows) {
       const o = g(keyOfRow(r)); o.days++;
       if (r.logged) { o.loggedDays++; DAY_CATS.forEach((c) => (o._sum[c] = (o._sum[c] || 0) + r.cats[c])); }
-      if (r.cats.accommodation > 0) { o.accNights++; o._acc += r.cats.accommodation; }
     }
     for (const e of S.expenses) {
       const trip = S.trips.find((t) => t.id === e.tripId);
       const sy = stayFor(S, e.date, e.tripId);
-      const k = groupBy === 'trip' ? (trip ? trip.name : 'Unassigned') : groupBy === 'city' ? (sy && sy.city ? sy.city + (sy.country ? ', ' + sy.country : '') : 'Unassigned') : sy && sy.country ? sy.country : 'Unassigned';
+      const k = groupBy === 'trip' ? (trip ? trip.name : 'Unassigned') : groupBy === 'city' ? (sy && sy.city ? cityKey(sy.city, sy.country) : 'Unassigned') : sy && sy.country ? sy.country : 'Unassigned';
       const o = g(k), m = mainOf(S, e);
       o.totals[e.category] = (o.totals[e.category] || 0) + m; o.total += m;
     }
+    // Accommodation per night comes straight from the bookings (paid or not), so future nights count too.
+    for (const a of accommodationRecords(S, inc)) {
+      const k = (groupBy === 'trip' ? tripName(a.tripId) : groupBy === 'city' ? cityKey(a.city, a.country) : a.country) || 'Unassigned';
+      const o = g(k); o.nights += a.nights; o._acc += a.main;
+    }
     return Object.values(groups).map((o) => {
       o.perDay = {}; DAY_CATS.forEach((c) => (o.perDay[c] = o.loggedDays ? (o._sum[c] || 0) / o.loggedDays : 0));
-      o.perNight = o.accNights ? o._acc / o.accNights : 0;
+      o.perNight = o.nights ? o._acc / o.nights : 0;
       delete o._sum; delete o._acc; return o;
-    }).sort((a, b) => b.total - a.total);
+    }).sort((a, b) => b.total - a.total || b.nights - a.nights);
   }
 
   return {
     DAY_CATS, PROV_CATS, ALL_CATS, CAT_LABEL, DEST_SEEDS, RATE_SEEDS, COUNTRY_CUR, STYLE_FACTOR, HORIZON,
-    dn, ds, addDays, nightsOf, defaultSettings, emptyState, toMain, fromMain, missingRates, accountBalance, accountsTotal, mainOf,
+    KEEP_CUR, dn, ds, addDays, nightsOf, migrate, accommodationRecords, accommodationAverage, defaultSettings, emptyState, toMain, fromMain, missingRates, accountBalance, accountsTotal, mainOf,
     activeTrip, stayFor, buildDays, computeRates, autoDiscretionary, forecast, stats
   };
 });

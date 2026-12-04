@@ -17,7 +17,7 @@ If you are in mainland China, GitHub Pages can be slow or unreliable. You only n
 
 - Each device keeps its own data. iPhone and iPad do not sync. Use Settings > Export backup, then Import backup on the other device.
 - Safari can delete a web app's stored data if you do not open it for about a week or the device runs low on space. Sources disagree on whether Home Screen apps are exempt, so treat backups as required: export one every week or two and keep it in iCloud Drive or Files.
-- After you change any file, raise `VERSION` in `sw.js` (for example `tr-v2`) so installed copies update.
+- After you change any file, raise `VERSION` in `sw.js` (for example `tr-v6`) so installed copies update.
 
 ## How the numbers work
 
@@ -31,8 +31,8 @@ If you are in mainland China, GitHub Pages can be slow or unreliable. You only n
 
 ## Known limits
 
-- Exchange rates and destination prices are **starter values, not live data**. Edit them in Settings.
-- No timed notifications (the web cannot do this for free). Settings > Reminders downloads a calendar file with a daily and a weekly alert.
+- Exchange rates and destination prices are **starter values, not live data**. Edit them in Settings (rates are shown as "1 CNY = x AUD").
+- No timed notifications (the web cannot do this for free).
 - No syncing between devices. No bank connections, by design.
 
 ## Later: native iOS (needs a Mac)

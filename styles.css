@@ -50,7 +50,7 @@ main > section:first-child { margin-top: 0; }
 @media (min-width: 900px) {
   .app { grid-template-columns: 220px 1fr; grid-template-rows: auto 1fr; }
   .top { grid-column: 1 / -1; }
-  .tabs { position: sticky; top: 56px; align-self: start; grid-column: 1; grid-row: 2; display: flex; flex-direction: column; height: calc(100vh - 56px); border-top: 0; border-right: 1px solid var(--line); padding: 14px 10px; gap: 4px; background: transparent; }
+  .tabs { position: sticky; top: var(--hdr, 56px); align-self: start; grid-column: 1; grid-row: 2; display: flex; flex-direction: column; height: calc(100vh - var(--hdr, 56px)); height: calc(100dvh - var(--hdr, 56px)); border-top: 0; border-right: 1px solid var(--line); padding: 14px 10px; gap: 4px; background: transparent; }
   .tabs button { grid-template-columns: 26px 1fr; justify-items: start; align-items: center; font-size: .95rem; padding: 10px 12px; border-radius: 10px; gap: 10px; }
   .tabs button[aria-current="page"] { box-shadow: none; background: var(--surface); }
   main { grid-column: 2; grid-row: 2; padding-bottom: 60px; margin: 0; max-width: 940px; padding-left: 28px; padding-right: 28px; }

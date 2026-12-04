@@ -60,7 +60,7 @@ const DB = (() => {
       await run(async () => {
         for (const s of STORES) S[s] = await wrap(store(s, 'readonly').getAll());
         const saved = await wrap(store('kv', 'readonly').get('settings'));
-        if (saved) S.settings = Object.assign(S.settings, saved, { rates: Object.assign({}, S.settings.rates, saved.rates || {}), destPrices: Object.assign({}, S.settings.destPrices, saved.destPrices || {}) });
+        if (saved) S.settings = Object.assign(S.settings, saved, { dataV: saved.dataV || 1, rates: Object.assign({}, S.settings.rates, saved.rates || {}), destPrices: Object.assign({}, S.settings.destPrices, saved.destPrices || {}) });
       });
     } catch (e) { out.volatile = true; }
     return S;
