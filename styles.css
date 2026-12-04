@@ -167,3 +167,17 @@ details > summary { cursor: pointer; font-weight: 650; }
 
 .modal { position: fixed; inset: 0; z-index: 80; background: rgba(8, 14, 18, .55); display: grid; place-items: center; padding: 16px; }
 .dlg { background: var(--surface); color: var(--ink); border-radius: 16px; padding: 18px; max-width: 420px; width: 100%; display: grid; gap: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }
+
+/* Dashboard folds: closed rows that open on tap */
+.folds { margin-top: 6px; }
+details.fold { border-top: 1px solid var(--line); }
+details.fold:last-child { border-bottom: 1px solid var(--line); }
+details.fold > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 2px; cursor: pointer; list-style: none; min-height: 52px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary b { font-weight: 650; }
+details.fold > summary .v { color: var(--ink-2); white-space: nowrap; }
+details.fold > summary .v::after { content: "  \203A"; }
+details.fold[open] > summary .v::after { content: "  \2304"; }
+details.fold > :not(summary) { margin-bottom: 14px; }
+.cnt { font-style: normal; display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--amber); color: var(--amber-ink); font-weight: 700; font-size: .8rem; text-align: center; }
+details.how { margin-top: 8px; } details.how > summary { cursor: pointer; font-size: .85rem; color: var(--ink-2); }

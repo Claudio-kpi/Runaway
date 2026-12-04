@@ -3,7 +3,7 @@
   'use strict';
   const E = window.Engine;
   let S = E.emptyState();
-  const UI = { cityList: [], tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
+  const UI = { fold: {}, cityList: [], tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
 
   // ---------- helpers ----------
   const $ = (s, r = document) => r.querySelector(s);
@@ -135,43 +135,37 @@
       <div class="legend"><span><i style="background:rgba(43,181,186,.5)"></i>Spendable money</span><span><i style="background:repeating-linear-gradient(135deg,#e5a912 0 4px,#6b5612 4px 8px)"></i>Protected reserve</span><span><i style="background:transparent;border-left:3px solid #e5a912;border-radius:0;width:6px"></i>Booking due</span></div>`;
   }
 
+  // A closed row that opens on tap. Open/closed state is remembered while the app is open.
+  const fold = (key, title, val, body) => `<details class="fold" data-fold="${key}" ${UI.fold[key] ? 'open' : ''}><summary><b>${title}</b><span class="v">${val}</span></summary>${body}</details>`;
+
   function viewDash(f) {
     if (!S.trips.length || !S.accounts.length) return setupView();
     const days = f.unlimitedNormal ? '2+' : String(Math.floor(f.daysNormal));
     const noData = f.dailyTotal <= 0;
     const alerts = alertsFor(f);
     const d = f.daily, r = f.rates;
-    const cat = (c, label) => `<tr><td><span class="dot" ${catColor(c)}></span> ${label}</td><td>${mc(d[c])}</td></tr>`;
+    // Accommodation shown is the real average per night from all bookings; the forecast itself counts each booking once, on its due date.
+    const bed = f.accAvg.nights ? f.accAvg.perNight : r.rates.accommodation;
+    const perDay = d.food + bed + d.local + d.activities + d.other + d.discretionary;
+    const row = (label, v, small) => `<tr><td>${label}${small ? `<small>${small}</small>` : ''}</td><td>${mc(v)}</td></tr>`;
     return `<section class="hero ${noData ? 'is-empty' : ''}">
       <p class="hero-k">You can keep travelling for</p>
       <div class="hero-n"><b>${noData ? 'No data' : days}</b><span>${noData ? '' : f.unlimitedNormal ? 'years' : f.daysNormal >= 1.5 || f.daysNormal < 1 ? 'days' : 'day'}</span></div>
       <p class="hero-s">${noData ? 'Add an expense or a destination price to see your runway.' : f.unlimitedNormal ? 'Your spendable money lasts longer than two years at this rate.' : f.daysNormal < 1 ? `Spendable money is gone ${f.runOut === f.today ? 'today' : 'on ' + fdateY(f.runOut)}.` : `Spendable money runs out around <b>${fdateY(f.runOut)}</b>.`}</p>
-      ${noData ? '' : stripHtml(f)}
-      ${noData || f.reserve <= 0 ? '' : `<p class="hero-r">${f.unlimitedReserve ? 'With the reserve you could go beyond two years.' : `Using the ${mc(f.reserve)} reserve adds <b>${Math.max(0, Math.floor(f.daysReserve) - Math.floor(f.daysNormal))} days</b>, until ${fdateY(f.runOutReserve)}. Only do that in an emergency.`}</p>`}
     </section>
-    ${alerts.length ? `<section><div class="alerts">${alerts.map((a) => `<div class="alert ${a.tone}"><span>${a.text}</span><button class="btn alt sm" data-act="tab" data-tab="${a.tab}">${a.label}</button></div>`).join('')}</div></section>` : ''}
-    <section><div class="head"><h2>Where your money stands</h2></div>
-      <table class="ledger">
+    <section class="folds">
+      ${fold('money', 'Where your money stands', mc(f.spendable) + ' spendable', `<table class="ledger">
         <tr><td>In your accounts</td><td>${mc(f.total)}</td></tr>
         <tr class="minus"><td>Days not recorded yet<small>estimate</small></td><td>${f.provisional ? '−' + mc(f.provisional) : mc(0)}</td></tr>
         <tr class="minus"><td>Bookings still to pay</td><td>${f.commitments ? '−' + mc(f.commitments) : mc(0)}</td></tr>
         <tr class="minus"><td>Protected reserve</td><td>${f.reserve ? '−' + mc(f.reserve) : mc(0)}</td></tr>
-        <tr class="sum"><td>Spendable</td><td>${mc(f.spendable)}</td></tr>
-      </table></section>
-    <section><div class="head"><h2>What a normal day costs${r.country ? ' in ' + esc(r.country) : ''}</h2><button class="link" data-act="tab" data-tab="sim">Try changes</button></div>
-      <table class="ledger">
-        ${cat('food', 'Food')}${cat('accommodation', 'Accommodation, per night')}${cat('local', 'Local transport')}${cat('activities', 'Activities and tours')}${cat('other', 'Other')}
-        <tr class="minus"><td><span class="dot" ${catColor('occasional')}></span> Souvenirs and extras<small>${mc(f.disc)} a week</small></td><td>${mc(d.discretionary)}</td></tr>
-        <tr class="sum"><td>Per day</td><td>${mc(f.dailyTotal)}</td></tr>
-      </table>
-      <p class="muted" style="margin-top:8px"><small>${srcText(r)} Nights already covered by a booking cost nothing extra here.</small></p>
-    </section>
-    <section><div class="head"><h2>Your averages</h2></div>
-      <table class="ledger">
-        <tr><td>Accommodation per night<small>${f.accAvg.nights ? plural(f.accAvg.nights, 'night', 'nights') + ' booked, paid or not' : 'add an accommodation booking'}</small></td><td>${f.accAvg.nights ? mc(f.accAvg.perNight) : 'n/a'}</td></tr>
-        <tr class="sum"><td>Typical day with a bed<small>food, transport, activities, other and the bed average</small></td><td>${mc(d.food + d.local + d.activities + d.other + f.accAvg.perNight)}</td></tr>
-      </table>
-      <p class="muted" style="margin-top:8px"><small>The forecast above leaves booked nights out, because a booking leaves your money once, on its due date. This table puts the bed back in, so you can compare it with the next place you book.</small></p>
+        <tr class="sum"><td>Spendable</td><td>${mc(f.spendable)}</td></tr></table>`)}
+      ${fold('day', 'What a normal day costs' + (r.country ? ' in ' + esc(r.country) : ''), mc(perDay) + ' a day', `<table class="ledger">
+        ${row('Food', d.food)}${row('Accommodation', bed, f.accAvg.nights ? 'average of ' + plural(f.accAvg.nights, 'booked night', 'booked nights') : 'estimate')}${row('Local transport', d.local)}${row('Activities and tours', d.activities)}${row('Other', d.other)}${row('Souvenirs and extras', d.discretionary, mc(f.disc) + ' a week')}
+        <tr class="sum"><td>Per day</td><td>${mc(perDay)}</td></tr></table>
+        <details class="how"><summary>How is this worked out?</summary><p class="muted"><small>${srcText(r)} The days-left number counts each booking once, on its due date, so booked nights are not counted again as a daily cost. <button class="link" data-act="tab" data-tab="sim">Try changes</button></small></p></details>`)}
+      ${noData ? '' : fold('chart', 'Runway chart', f.reserve > 0 ? 'with reserve ' + (f.unlimitedReserve ? '2+ years' : plural(Math.floor(f.daysReserve), 'day', 'days')) : 'show', stripHtml(f) + (f.reserve <= 0 ? '' : `<p class="muted" style="margin:8px 0 4px"><small>${f.unlimitedReserve ? 'With the reserve you could go beyond two years.' : `Using the ${mc(f.reserve)} reserve adds ${Math.max(0, Math.floor(f.daysReserve) - Math.floor(f.daysNormal))} days, until ${fdateY(f.runOutReserve)}. Only do that in an emergency.`}</small></p>`))}
+      ${alerts.length ? fold('notes', 'To review', `<i class="cnt">${alerts.length}</i>`, `<div class="alerts">${alerts.map((a) => `<div class="alert ${a.tone}"><span>${a.text}</span><button class="btn alt sm" data-act="tab" data-tab="${a.tab}">${a.label}</button></div>`).join('')}</div>`) : ''}
     </section>`;
   }
 
@@ -645,6 +639,8 @@
     if (a === 'persist') { const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false; return toast(ok ? 'Done. The browser will try to keep your data.' : 'Not granted. Install the app to your Home Screen and export backups regularly.'); }
     if (a === 'reset') { if (await ask('Erase all trips, accounts and expenses on this device? Export a backup first if unsure.') && await ask('Really erase everything?')) { S = E.emptyState(); await DB.replaceAll(S); UI.sim = null; render(); toast('Everything erased.'); } }
   });
+
+  document.addEventListener('toggle', (ev) => { const k = ev.target.dataset && ev.target.dataset.fold; if (k) UI.fold[k] = ev.target.open; }, true);
 
   document.addEventListener('submit', async (ev) => {
     const form = ev.target.closest('form[data-form]'); if (!form) return; ev.preventDefault();

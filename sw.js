@@ -1,6 +1,6 @@
 /* Offline support: cache the app files on first visit, serve them from cache afterwards.
    When you change any file, bump VERSION so installed copies pick up the update. */
-const VERSION = 'tr-v5';
+const VERSION = 'tr-v6';
 const FILES = ['./', 'index.html', 'styles.css', 'engine.js', 'db.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
