@@ -3,7 +3,7 @@
   'use strict';
   const E = window.Engine;
   let S = E.emptyState();
-  const UI = { fold: {}, cityList: [], tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
+  const UI = { tripMenu: false, editTrip: false, fold: {}, cityList: [], tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
 
   // ---------- helpers ----------
   const $ = (s, r = document) => r.querySelector(s);
@@ -178,38 +178,42 @@
     const last = stays[stays.length - 1];
     const st = E.stats(S, today(), UI.statsBy);
     const countries = Object.keys(S.settings.destPrices).sort();
-    return `<section><div class="head"><h2>Trips</h2><button class="link" data-act="new-trip">${UI.showTrip ? 'Cancel' : 'New trip'}</button></div>
+    const te = UI.editTrip ? tr : null;
+    const counts = tr ? { e: S.expenses.filter((x) => x.tripId === tr.id).length, b: S.bookings.filter((x) => x.tripId === tr.id).length } : null;
+    return `<section><div class="head"><h2>Trips</h2><span class="links">${tr ? `<button class="link" data-act="edit-trip">${te ? 'Cancel' : 'Edit'}</button> <button class="link danger" data-act="del-trip">Delete</button> ` : ''}<button class="link" data-act="new-trip">${UI.showTrip ? 'Cancel' : 'New trip'}</button></span></div>
       ${S.trips.length ? `<label>Active trip<select data-change="set-trip">${S.trips.map((t) => `<option value="${t.id}" ${tr && t.id === tr.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : '<p class="muted">No trips yet.</p>'}
-      ${UI.showTrip || !S.trips.length ? `<form class="form" data-form="trip" style="margin-top:12px">
-        <div class="row"><label>Trip name<input name="name" required placeholder="Summer 2027" autocomplete="off"></label>
-        <label>Start date<input type="date" name="start" required value="${today()}"></label>
-        <label>End date (optional)<input type="date" name="end"></label>
-        <label>Travel style<select name="style"><option value="shoestring">Shoestring (-20% on estimates)</option><option value="balanced" selected>Balanced</option><option value="comfortable">Comfortable (+40%)</option></select></label></div>
-        <div class="actions"><button class="btn" type="submit">Create trip</button></div></form>` : ''}
+      ${UI.showTrip || te || !S.trips.length ? `<form class="form" data-form="trip" style="margin-top:12px">
+        <div class="row"><label>Trip name<input name="name" required placeholder="Summer 2027" autocomplete="off" value="${te ? esc(te.name) : ''}"></label>
+        <label>Start date<input type="date" name="start" required value="${te ? te.start : today()}"></label>
+        <label>End date (optional)<input type="date" name="end" value="${te && te.end ? te.end : ''}"></label>
+        <label>Travel style<select name="style">${[['shoestring', 'Shoestring (-20% on estimates)'], ['balanced', 'Balanced'], ['comfortable', 'Comfortable (+40%)']].map(([k, l]) => `<option value="${k}" ${(te ? te.style : 'balanced') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+        <div class="actions"><button class="btn" type="submit">${te ? 'Save trip' : 'Create trip'}</button></div></form>` : ''}
     </section>
     ${tr ? `<section><div class="head"><h2>${esc(tr.name)}: where you stay</h2></div>
       ${byCountry.length ? `<ul class="tree">${byCountry.map((g) => `<li><b>${esc(g.country || 'Somewhere')}</b><ul>${g.stays.map((s) => `<li><span>${esc(s.city || 'Anywhere')} <small>${fdate(s.start)}${s.end ? ' to ' + fdate(s.end) : ' onwards'}</small></span><button class="link danger" data-act="del-stay" data-id="${s.id}">Remove</button></li>`).join('')}</ul></li>`).join('')}</ul>` : '<p class="muted">Add your first stay below. Each country gets its own cost estimates, and your budget stays one pot.</p>'}
-      <form class="form" data-form="stay" style="margin-top:12px">
+      ${fold('addstay', 'Add a stay', '+', `<form class="form" data-form="stay">
         <div class="row"><label>Country<input name="country" list="countries" required placeholder="Thailand" autocomplete="off"></label>
         <label>City<input name="city" placeholder="Bangkok" autocomplete="off"></label>
         <label>Arrive<input type="date" name="start" required value="${last && last.end ? last.end : last ? addDaysISO(last.start, 7) : tr.start}"></label>
         <label>Leave (optional)<input type="date" name="end"></label></div>
         <datalist id="countries">${countries.map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
-        <div class="actions"><button class="btn" type="submit">Add stay</button></div></form></section>` : ''}
+        <div class="actions"><button class="btn" type="submit">Add stay</button></div></form>`)}</section>` : ''}
     <section><div class="head"><h2>What you actually spent</h2>
       <div class="seg" role="group" aria-label="Group by">${[['country', 'Country'], ['city', 'City'], ['trip', 'Trip']].map(([k, l]) => `<button data-act="stats-by" data-by="${k}" aria-pressed="${UI.statsBy === k}">${l}</button>`).join('')}</div></div>
-      ${st.length && st.some((g) => g.total > 0 || g.loggedDays || g.nights) ? st.map(statCard).join('') : '<div class="empty"><b>No spending yet</b><span class="muted">Averages by country, city and trip appear here as you log expenses. They also become the starting estimate when you visit a place again.</span></div>'}
+      ${st.length && st.some((g) => g.total > 0 || g.loggedDays || g.nights) ? st.map(statCard).join('') : '<div class="empty"><b>No spending yet</b><span class="muted">Averages by country, city and trip appear here as you log expenses.</span></div>'}
     </section>`;
   }
   function addDaysISO(d, k) { return E.addDays(d, k); }
   function statCard(g) {
     const tot = Object.values(g.totals).reduce((s, v) => s + v, 0) || 1;
     const per = (label, v) => `<div><span>${label}</span><b>${v > 0 ? mc(v) : 'n/a'}</b></div>`;
-    return `<div class="stat"><div class="t"><b>${esc(g.key)}</b><b>${mc(g.total)}</b></div>
-      <small class="muted">${plural(g.days, 'day', 'days')} tracked, ${g.loggedDays} with expenses${g.nights ? ', ' + plural(g.nights, 'night', 'nights') + ' booked' : ''}${g.loggedDays >= 3 && UI.statsBy === 'country' ? '. Used as the starting estimate next visit' : ''}</small>
+    const day = g.perDay.food + g.perDay.local + g.perDay.activities + g.perDay.other;
+    return `<details class="stat"><summary><span class="t"><b>${esc(g.key)}</b><b>${mc(g.total)}</b></span>
+      <small class="muted">${g.nights ? mc(g.perNight) + ' a night · ' : ''}${g.loggedDays ? mc(day) + ' a day excluding bed · ' : ''}${plural(g.days, 'day', 'days')}</small></summary>
       <div class="kv">${per('Food / day', g.perDay.food)}${per('Local transport / day', g.perDay.local)}${per('Activities / day', g.perDay.activities)}${per('Other / day', g.perDay.other)}${per('Accommodation / night', g.perNight)}</div>
       <div class="share" aria-hidden="true">${E.ALL_CATS.filter((c) => g.totals[c]).map((c) => `<i ${catColor(c)} style="width:${(g.totals[c] / tot) * 100}%" title="${E.CAT_LABEL[c]}: ${mc(g.totals[c])}"></i>`).join('')}</div>
-      <div class="chips" style="margin-top:8px">${E.ALL_CATS.filter((c) => g.totals[c]).map((c) => `<small><span class="dot" ${catColor(c)}></span> ${E.CAT_LABEL[c]} ${mc(g.totals[c])}</small>`).join('')}</div></div>`;
+      <div class="chips" style="margin-top:8px">${E.ALL_CATS.filter((c) => g.totals[c]).map((c) => `<small><span class="dot" ${catColor(c)}></span> ${E.CAT_LABEL[c]} ${mc(g.totals[c])}</small>`).join('')}</div>
+      ${g.loggedDays >= 3 && UI.statsBy === 'country' ? '<small class="muted">Used as the starting estimate on your next visit.</small>' : ''}</details>`;
   }
 
   // ---------- Accounts ----------
@@ -264,8 +268,7 @@
         <div class="chips" role="group" aria-label="Category">${E.ALL_CATS.map((c) => `<button type="button" class="chip" data-act="set-cat" data-cat="${c}" ${catColor(c)} aria-pressed="${UI.expCat === c}"><i></i>${E.CAT_LABEL[c]}</button>`).join('')}</div>
         <div class="row"><label>Amount<input name="amount" inputmode="decimal" required placeholder="0" value="${ed ? (ed.paidAmount != null ? ed.paidAmount : ed.amount) : ''}" autocomplete="off"></label>
           <label>Currency<select name="cur">${curOpts(ed ? ed.paidCur || ed.currency : accCur(accSel))}</select></label>
-          <label>Paid with<select name="acc">${accOpts(accSel)}</select></label>
-          <label>Date<input type="date" name="date" value="${ed ? ed.date : UI.expDate || today()}"></label></div>
+          <label>Paid with<select name="acc">${accOpts(accSel)}</select></label></div>
         <div class="row"><label data-xcur hidden>Amount your account was charged <small>(optional)</small><input name="charged" inputmode="decimal" placeholder="the app converts it" value="${ed && ed.charged ? ed.charged : ''}"></label></div>
         <div class="row">
           <label data-cats="accommodation" hidden>Nights<input name="nights" inputmode="numeric" value="${nights}"></label>
@@ -273,7 +276,9 @@
           <label data-cats="accommodation" data-people hidden>People sharing<input name="people" inputmode="numeric" value="${ed && ed.split ? ed.split : 2}"></label>
           <label data-cats="occasional" hidden>Type<select name="kind"><option value="discretionary" ${ed && !ed.essential ? 'selected' : ''}>Nice to have (souvenirs, clothes)</option><option value="essential" ${ed && ed.essential ? 'selected' : ''}>Essential (broken shoes, lost charger)</option></select></label>
           <label class="check" data-cats="other" hidden><input type="checkbox" name="oneOff" ${ed && ed.oneOff ? 'checked' : ''}> One-off, like a SIM or insurance. Keep it out of my daily average.</label>
-          <label>Note (optional)<input name="note" autocomplete="off" value="${esc(ed ? ed.note : '')}"></label></div>
+          </div>
+        <details class="more" ${ed || UI.expDate ? 'open' : ''}><summary>More options</summary><div class="row"><label>Date<input type="date" name="date" value="${ed ? ed.date : UI.expDate || today()}"></label>
+          <label>Note (optional)<input name="note" autocomplete="off" value="${esc(ed ? ed.note : '')}"></label></div></details>
         <small class="muted" data-cats="intl" hidden>International transport lowers your money but never changes your local transport average.</small>
         <small class="muted" data-cats="occasional" hidden>Occasional purchases lower your money but do not raise your daily average.</small>
         <div class="actions"><button class="btn" type="submit">${ed ? 'Save changes' : 'Add expense'}</button></div></form></section>
@@ -287,12 +292,12 @@
     const tr = f.trip; if (!tr) return '';
     const rows = E.buildDays(S, today()).filter((r) => r.tripId === tr.id && r.prov).slice(-21).reverse();
     if (!rows.length) return '';
-    return `<section><div class="head"><h2>Days to review</h2><small class="muted">${plural(rows.length, 'day', 'days')}</small></div>
+    return `<section class="folds">${fold('review', 'Days to review', plural(rows.length, 'day', 'days'), `
       <p class="muted" style="margin-bottom:6px"><small>You recorded nothing on these days. The forecast counts an estimate, but your account balances are untouched until you accept it. Amounts are in ${S.settings.mainCurrency}.</small></p>
       ${rows.map((r) => `<div class="review" data-date="${r.date}"><div class="head" style="margin:0"><b>${fdate(r.date)}</b><small class="muted">${r.country ? esc(r.country) : ''}</small></div>
         <div class="row">${E.PROV_CATS.map((c) => `<label>${E.CAT_LABEL[c].split(' (')[0]}<input name="${c}" inputmode="decimal" value="${r.prov[c].toFixed(2)}"></label>`).join('')}
           <label>Paid with<select name="acc">${accOpts(UI.expAcc)}</select></label></div>
-        <div class="actions"><button class="btn sm" data-act="accept-day" data-date="${r.date}">Accept</button><button class="btn alt sm" data-act="zero-day" data-date="${r.date}">I spent nothing</button><button class="link" data-act="add-for-day" data-date="${r.date}">Enter real expenses</button></div></div>`).join('')}
+        <div class="actions"><button class="btn sm" data-act="accept-day" data-date="${r.date}">Accept</button><button class="btn alt sm" data-act="zero-day" data-date="${r.date}">I spent nothing</button><button class="link" data-act="add-for-day" data-date="${r.date}">Enter real expenses</button></div></div>`).join('')}`)}
     </section>`;
   }
 
@@ -308,9 +313,10 @@
     (tr ? S.stays.filter((x) => x.tripId === tr.id).sort((a, b) => (a.start < b.start ? -1 : 1)) : []).forEach((x) => { const k = (x.city || '') + '|' + x.country; if (!seen[k]) { seen[k] = 1; UI.cityList.push({ city: x.city || '', country: x.country }); } });
     const here = tr ? E.stayFor(S, today(), tr.id) : null, hereIdx = here ? UI.cityList.findIndex((c) => c.city === (here.city || '') && c.country === here.country) : -1;
     const countries = Object.keys(S.settings.destPrices).sort();
+    if (UI.fold.addbook === undefined && !list.length) UI.fold.addbook = true;
     return `<section><div class="head"><h2>Bookings</h2><small class="muted">${unpaid.length ? mc(unpaid.reduce((s, b) => s + E.toMain(S, b.total, b.currency), 0)) + ' still to pay' : ''}</small></div>
       ${list.length ? `<ul class="list">${list.map((b) => bookingRow(b)).join('')}</ul>` : '<div class="empty"><b>No bookings yet</b><span class="muted">Add hostels, flights, trains and tours before you pay. Unpaid ones are counted as money you already owe, once.</span></div>'}</section>
-    <section><div class="head"><h2>Add a booking</h2></div>
+    <section class="folds">${fold('addbook', 'Add a booking', '+', `
       <form class="form" data-form="booking" id="bookForm">
         <div class="row"><label>Type<select name="cat">${BTYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
           <label>Name<input name="name" required placeholder="Chiang Mai hostel" autocomplete="off"></label></div>
@@ -330,7 +336,7 @@
         <div class="row" data-paid hidden><label>Paid from<select name="acc">${accOpts(UI.expAcc)}</select></label>
           <label>Amount taken from account<input name="charged" inputmode="decimal" placeholder="same as price"></label>
           <label>Paid on<input type="date" name="paidOn" value="${today()}"></label></div>
-        <div class="actions"><button class="btn" type="submit">Add booking</button></div></form></section>`;
+        <div class="actions"><button class="btn" type="submit">Add booking</button></div></form>`)}</section>`;
   }
   function bookingRow(b) {
     const nights = b.category === 'accommodation' && b.checkIn && b.checkOut ? E.nightsOf(b.checkIn, b.checkOut) : 0;
@@ -380,32 +386,33 @@
   }
 
   // ---------- Settings ----------
+  const PRICE_KEYS = ['food', 'accommodation', 'local', 'activities', 'other'];
+  // Destination prices are shown and edited in the main currency (each country remembers the currency it was saved in).
+  const priceShown = (c, k) => { const p = S.settings.destPrices[c]; return String(+E.toMain(S, p[k] || 0, p.cur || 'USD').toFixed(1)); };
   function viewSettings() {
     const st = S.settings;
     const prices = Object.keys(st.destPrices).sort();
-    return `<section><div class="head"><h2>Settings</h2></div>
-      <form class="form" data-form="general">
+    return `<section class="folds"><div class="head"><h2>Settings</h2></div>
+      ${fold('set-general', 'General', mc(st.reserve || 0) + ' reserve', `<form class="form" data-form="general">
         <div class="row"><label>Main currency<select name="main">${curOpts(st.mainCurrency)}</select></label>
           <label>Protected reserve (${st.mainCurrency})<input name="reserve" inputmode="decimal" value="${st.reserve || 0}"></label></div>
         <div class="row"><label>Average spending over<select name="window">${[7, 14, 30].map((n) => `<option value="${n}" ${st.window === n ? 'selected' : ''}>last ${n} days</option>`).join('')}</select></label>
           <label>Switch to my own data after<select name="trust">${[3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${st.trustDays === n ? 'selected' : ''}>${n} logged days</option>`).join('')}</select></label>
           <label>Souvenirs and clothes per week<input name="disc" inputmode="decimal" value="${st.discretionaryWeekly == null ? '' : st.discretionaryWeekly}" placeholder="Automatic from last 30 days"></label></div>
         <label class="check"><input type="checkbox" name="planned" ${st.includePlanned !== false ? 'checked' : ''}> Count "Planned" bookings as money I owe</label>
-        <div class="actions"><button class="btn" type="submit">Save settings</button></div></form></section>
-    <section><div class="head"><h2>Exchange rates</h2><small class="muted">value in ${st.mainCurrency}</small></div>
-      <p class="muted" style="margin-bottom:8px"><small>${st.ratesConfirmed ? 'You have confirmed these rates.' : 'These are starter values, not live rates. Check them against your bank or Alipay, then save.'} Past expenses keep the rate they were saved at.</small></p>
+        <div class="actions"><button class="btn" type="submit">Save settings</button></div></form>`)}
+      ${fold('set-rates', 'Exchange rates', st.ratesConfirmed ? 'confirmed' : 'check them', `<p class="muted" style="margin-bottom:8px"><small>Value in ${st.mainCurrency}. ${st.ratesConfirmed ? 'You have confirmed these rates.' : 'These are starter values, not live rates. Check them against your bank or Alipay, then save.'} Past expenses keep the rate they were saved at.</small></p>
       <form data-form="rates"><div class="rate-grid">${currencies().filter((c) => c !== st.mainCurrency).map((c) => `<label>1 ${c} = <small>${st.mainCurrency}</small><input name="rate_${c}" inputmode="decimal" value="${fmtRate(c)}"></label>`).join('')}</div>
         <div class="actions" style="margin-top:12px"><button class="btn" type="submit">Save rates</button></div></form>
-      <form class="form" data-form="addrate" style="margin-top:12px"><div class="row"><label>Add a currency (3-letter code)<input name="code" maxlength="3" placeholder="THB" autocapitalize="characters" required></label><label>1 unit = how many ${st.mainCurrency}<input name="rate" inputmode="decimal" placeholder="0.045" required></label></div><div class="actions"><button class="btn alt" type="submit">Add currency</button></div></form></section>
-    <section><details><summary>Destination prices (${prices.length} countries)</summary>
-      <p class="muted" style="margin:8px 0"><small>Daily USD estimates used until you have your own data. Starter numbers from public traveller averages (Budget Your Trip, Trip.com and similar) for a budget to mid-range traveller. Bed and activities are partly my estimates. Edit them, or add a country.</small></p>
+      <form class="form" data-form="addrate" style="margin-top:12px"><div class="row"><label>Add a currency (3-letter code)<input name="code" maxlength="3" placeholder="THB" autocapitalize="characters" required></label><label>1 unit = how many ${st.mainCurrency}<input name="rate" inputmode="decimal" placeholder="0.045" required></label></div><div class="actions"><button class="btn alt" type="submit">Add currency</button></div></form>`)}
+      ${fold('set-prices', 'Destination prices', plural(prices.length, 'country', 'countries'), `<p class="muted" style="margin:0 0 8px"><small>Per day in ${st.mainCurrency} (bed is per night), used until you have your own data. Starter numbers from public traveller averages (Budget Your Trip, Trip.com and similar); bed and activities are partly my estimates. Edit them, or add a country.</small></p>
       <form data-form="prices"><div class="table-wrap"><table class="grid"><tr><th>Country</th><th>Food</th><th>Bed</th><th>Local</th><th>Activities</th><th>Other</th></tr>
-        ${prices.map((c, i) => `<tr><td>${esc(c)}</td>${['food', 'accommodation', 'local', 'activities', 'other'].map((k) => `<td><input style="width:70px;min-height:36px;padding:6px" name="p_${i}_${k}" inputmode="decimal" value="${st.destPrices[c][k]}"></td>`).join('')}</tr>`).join('')}</table></div>
+        ${prices.map((c, i) => `<tr><td>${esc(c)}</td>${PRICE_KEYS.map((k) => `<td><input style="width:70px;min-height:36px;padding:6px" name="p_${i}_${k}" inputmode="decimal" value="${priceShown(c, k)}"></td>`).join('')}</tr>`).join('')}</table></div>
         <div class="actions" style="margin-top:12px"><button class="btn" type="submit">Save prices</button></div></form>
-      <form class="form" data-form="addprice" style="margin-top:12px"><div class="row"><label>New country<input name="country" required></label><label>Food<input name="food" inputmode="decimal" required></label><label>Bed<input name="acc" inputmode="decimal" required></label><label>Local<input name="local" inputmode="decimal" required></label><label>Activities<input name="act" inputmode="decimal" required></label><label>Other<input name="other" inputmode="decimal" required></label></div><div class="actions"><button class="btn alt" type="submit">Add country</button></div></form></details></section>
-    <section><div class="head"><h2>Your data</h2></div>
-      <p class="muted"><small>Everything is stored on this device only${DB.volatile ? '. <b>Storage is unavailable in this browser, so data will be lost when you close it.</b>' : '.'} Safari can clear website data after weeks of non-use. Export a backup now and then.</small></p>
-      <div class="actions" style="margin-top:10px"><button class="btn" data-act="export">Export backup</button><label class="btn alt" style="display:inline-block;cursor:pointer">Import backup<input type="file" accept="application/json,.json" data-change="import" hidden></label><button class="btn alt" data-act="persist">Ask browser to keep my data</button><button class="btn warn" data-act="reset">Erase everything</button></div></section>`;
+      <form class="form" data-form="addprice" style="margin-top:12px"><div class="row"><label>New country<input name="country" required></label><label>Food<input name="food" inputmode="decimal" required></label><label>Bed<input name="acc" inputmode="decimal" required></label><label>Local<input name="local" inputmode="decimal" required></label><label>Activities<input name="act" inputmode="decimal" required></label><label>Other<input name="other" inputmode="decimal" required></label></div><div class="actions"><button class="btn alt" type="submit">Add country</button></div></form>`)}
+      ${fold('set-data', 'Your data', 'backup', `<p class="muted"><small>Everything is stored on this device only${DB.volatile ? '. <b>Storage is unavailable in this browser, so data will be lost when you close it.</b>' : '.'} Safari can clear website data after weeks of non-use. Export a backup now and then.</small></p>
+      <div class="actions" style="margin-top:10px"><button class="btn" data-act="export">Export backup</button><label class="btn alt" style="display:inline-block;cursor:pointer">Import backup<input type="file" accept="application/json,.json" data-change="import" hidden></label><button class="btn alt" data-act="persist">Ask browser to keep my data</button><button class="btn warn" data-act="reset">Erase everything</button></div>`)}
+    </section>`;
   }
 
   // ---------- render ----------
@@ -416,7 +423,13 @@
     const tr = f.trip; $('#tripPill').textContent = tr ? tr.name : 'No trip yet';
     const views = { dash: viewDash, dest: viewDest, acc: viewAcc, exp: viewExp, book: viewBook, sim: viewSim, settings: viewSettings };
     $('#main').innerHTML = views[UI.tab](f);
-    syncForms(); setHdr();
+    syncForms(); setHdr(); renderTripMenu();
+  }
+  function renderTripMenu() {
+    const m = $('#tripMenu'); if (!m) return;
+    m.hidden = !UI.tripMenu;
+    const cur = trip();
+    m.innerHTML = S.trips.map((t) => `<button data-act="pick-trip" data-id="${t.id}" ${cur && cur.id === t.id ? 'aria-current="true"' : ''}>${esc(t.name)}</button>`).join('') + '<button data-act="tab" data-tab="dest" class="manage">Manage trips</button>';
   }
   window.addEventListener('resize', setHdr); window.addEventListener('orientationchange', setHdr);
   function syncForms() {
@@ -464,6 +477,10 @@
       render();
     },
     async trip(fd) {
+      if (UI.editTrip && trip()) {
+        const t = Object.assign({}, trip(), { name: fd.get('name').trim(), start: fd.get('start'), end: fd.get('end') || undefined, style: fd.get('style') });
+        await save('trips', t); UI.editTrip = false; toast('Trip saved.'); return render();
+      }
       const t = { id: uid(), name: fd.get('name').trim(), start: fd.get('start'), end: fd.get('end') || undefined, style: fd.get('style') };
       await save('trips', t); S.settings.activeTripId = t.id; UI.showTrip = false; await saveSettings(); toast('Trip created.'); render();
     },
@@ -538,7 +555,7 @@
       b.total = price;
       await save('bookings', b);
       if (status === 'paid') { if (!S.accounts.length) return toast('Add an account to pay from.'); await payBooking(b, fd.get('acc'), num(fd.get('charged')), fd.get('paidOn')); }
-      toast(newStay ? `Booking added. I also added a ${newStay.city || newStay.country} stay for those dates.` : 'Booking added.'); render();
+      UI.fold.addbook = false; toast(newStay ? `Booking added. I also added a ${newStay.city || newStay.country} stay for those dates.` : 'Booking added.'); render();
     },
     async pay(fd, form) {
       const b = S.bookings.find((x) => x.id === form.dataset.id); UI.paying = null;
@@ -564,8 +581,17 @@
       S.settings.ratesConfirmed = true; await saveSettings(); toast('Rates saved.'); render();
     },
     async addrate(fd) { const c = fd.get('code').trim().toUpperCase(), v = num(fd.get('rate')); if (c.length !== 3 || !(v > 0)) return toast('Enter a 3-letter code and a rate.'); S.settings.rates[c] = S.settings.rates[S.settings.mainCurrency] / v; await saveSettings(); toast(c + ' added.'); render(); },
-    async prices(fd) { Object.keys(S.settings.destPrices).sort().forEach((c, i) => ['food', 'accommodation', 'local', 'activities', 'other'].forEach((k) => { const v = num(fd.get(`p_${i}_${k}`)); if (v >= 0) S.settings.destPrices[c][k] = v; })); await saveSettings(); toast('Prices saved.'); render(); },
-    async addprice(fd) { const c = fd.get('country').trim(); S.settings.destPrices[c] = { cur: 'USD', food: num(fd.get('food')), accommodation: num(fd.get('acc')), local: num(fd.get('local')), activities: num(fd.get('act')), other: num(fd.get('other')) }; await saveSettings(); toast(c + ' added (USD per day).'); render(); }
+    async prices(fd) {
+      const m = S.settings.mainCurrency;
+      Object.keys(S.settings.destPrices).sort().forEach((c, i) => {
+        const typed = PRICE_KEYS.map((k) => String(fd.get(`p_${i}_${k}`) || '').trim());
+        if (typed.every((t, j) => t === priceShown(c, PRICE_KEYS[j]))) return;   // untouched row keeps its exact numbers
+        const p = { cur: m }; PRICE_KEYS.forEach((k, j) => { const v = num(typed[j]); p[k] = v >= 0 ? v : num(priceShown(c, k)); });
+        S.settings.destPrices[c] = p;
+      });
+      await saveSettings(); toast('Prices saved.'); render();
+    },
+    async addprice(fd) { const c = fd.get('country').trim(), m = S.settings.mainCurrency; S.settings.destPrices[c] = { cur: m, food: num(fd.get('food')), accommodation: num(fd.get('acc')), local: num(fd.get('local')), activities: num(fd.get('act')), other: num(fd.get('other')) }; await saveSettings(); toast(c + ' added (' + m + ' per day).'); render(); }
   };
 
   // A booking in a city with no stay on those dates gets a stay, so the city and country follow the nights.
@@ -605,11 +631,27 @@
 
   // ---------- events ----------
   document.addEventListener('click', async (ev) => {
+    if (UI.tripMenu && !ev.target.closest('#tripMenu, #tripPill')) { UI.tripMenu = false; renderTripMenu(); }
     const el = ev.target.closest('[data-act]'); if (!el) return;
     const a = el.dataset.act, id = el.dataset.id;
-    if (a === 'tab') return go(el.dataset.tab);
+    if (a === 'trip-menu') { UI.tripMenu = !UI.tripMenu; return renderTripMenu(); }
+    if (a === 'pick-trip') { UI.tripMenu = false; S.settings.activeTripId = id; await saveSettings(); UI.sim = null; return render(); }
+    if (a === 'tab') { UI.tripMenu = false; return go(el.dataset.tab); }
+    if (a === 'edit-trip') { UI.editTrip = !UI.editTrip; UI.showTrip = false; return render(); }
+    if (a === 'del-trip') {
+      const t = trip(); if (!t) return;
+      const ex = S.expenses.filter((x) => x.tripId === t.id), bk = S.bookings.filter((x) => x.tripId === t.id), sy = S.stays.filter((x) => x.tripId === t.id);
+      if (!await ask(`Delete "${t.name}" with ${plural(ex.length, 'expense', 'expenses')}, ${plural(bk.length, 'booking', 'bookings')} and ${plural(sy.length, 'stay', 'stays')}? The money from those expenses goes back to your accounts. Export a backup first if unsure.`)) return;
+      const gone = new Set(ex.map((x) => x.id)); bk.forEach((b) => b.expenseId && gone.add(b.expenseId));
+      for (const x of S.expenses.filter((x) => gone.has(x.id))) await remove('expenses', x.id);
+      for (const b of bk) await remove('bookings', b.id);
+      for (const x of sy) await remove('stays', x.id);
+      await remove('trips', t.id);
+      S.settings.activeTripId = S.trips.length ? S.trips[S.trips.length - 1].id : null; await saveSettings(); UI.sim = null; UI.editTrip = false;
+      toast('Trip deleted.'); return render();
+    }
     if (a === 'set-cat') { UI.expCat = el.dataset.cat; $$('#expForm .chip').forEach((c) => c.setAttribute('aria-pressed', c.dataset.cat === UI.expCat)); return syncForms(); }
-    if (a === 'new-trip') { UI.showTrip = !UI.showTrip; return render(); }
+    if (a === 'new-trip') { UI.showTrip = !UI.showTrip; UI.editTrip = false; return render(); }
     if (a === 'stats-by') { UI.statsBy = el.dataset.by; return render(); }
     if (a === 'del-stay') { if (await ask('Remove this stay? Expenses are kept.')) { await remove('stays', id); render(); } return; }
     if (a === 'del-account') { if (S.expenses.some((e) => e.accountId === id) || S.transfers.some((t) => t.fromId === id || t.toId === id)) return toast('This account has transactions, so it cannot be removed.'); if (await ask('Remove this account?')) { await remove('accounts', id); render(); } return; }

@@ -181,3 +181,17 @@ details.fold[open] > summary .v::after { content: "  \2304"; }
 details.fold > :not(summary) { margin-bottom: 14px; }
 .cnt { font-style: normal; display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--amber); color: var(--amber-ink); font-weight: 700; font-size: .8rem; text-align: center; }
 details.how { margin-top: 8px; } details.how > summary { cursor: pointer; font-size: .85rem; color: var(--ink-2); }
+
+/* trip picker */
+.menu { position: fixed; z-index: 30; top: calc(var(--hdr, 56px) - 4px); right: 12px; min-width: 220px; max-width: calc(100vw - 24px); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 6px; }
+.menu[hidden] { display: none; }
+.menu button { display: block; width: 100%; text-align: left; padding: 12px 14px; min-height: 44px; border: 0; background: none; color: var(--ink); font: inherit; border-radius: 10px; cursor: pointer; }
+.menu button[aria-current="true"] { font-weight: 700; background: var(--panel); }
+.menu button.manage { color: var(--lamp); border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; margin-top: 4px; }
+.links { display: inline-flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+details.more { margin-top: 10px; } details.more > summary { cursor: pointer; font-size: .9rem; color: var(--ink-2); padding: 8px 0; }
+details.stat > summary { list-style: none; cursor: pointer; display: block; }
+details.stat > summary::-webkit-details-marker { display: none; }
+details.stat .t { display: flex; justify-content: space-between; gap: 10px; }
+details.stat[open] > summary { margin-bottom: 8px; }
+.folds .head { margin-bottom: 4px; }
