@@ -1,0 +1,650 @@
+/* Travel Runway - UI. Vanilla JS, no build step. Reads/writes state S, asks Engine for every number. */
+(() => {
+  'use strict';
+  const E = window.Engine;
+  let S = E.emptyState();
+  const UI = { tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
+
+  // ---------- helpers ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9));
+  const pad = (n) => String(n).padStart(2, '0');
+  const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  const num = (v) => { const n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : NaN; };
+  const fdate = (iso, y) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-AU', Object.assign({ weekday: 'short', day: 'numeric', month: 'short' }, y ? { year: 'numeric' } : {})) : '');
+  const fdateY = (iso) => fdate(iso, iso && iso.slice(0, 4) !== today().slice(0, 4));
+  const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+  const fmtCache = {};
+  function money(n, cur, digits) {
+    cur = cur || S.settings.mainCurrency;
+    const zero = ['JPY', 'KRW', 'VND', 'IDR', 'CLP', 'COP', 'ARS'].includes(cur);
+    const d = digits != null ? digits : zero || Math.abs(n) >= 1000 ? 0 : 2;
+    const k = cur + d;
+    if (!fmtCache[k]) { try { fmtCache[k] = new Intl.NumberFormat('en-AU', { style: 'currency', currency: cur, minimumFractionDigits: d, maximumFractionDigits: d }); } catch (e) { fmtCache[k] = { format: (x) => cur + ' ' + x.toFixed(d) }; } }
+    return fmtCache[k].format(n);
+  }
+  const mc = (n) => money(n, S.settings.mainCurrency);
+  const currencies = () => Object.keys(S.settings.rates).sort();
+  const curOpts = (sel) => currencies().map((c) => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
+  const accOpts = (sel) => S.accounts.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} (${a.currency})</option>`).join('');
+  const catColor = (c) => `style="--c:var(--c-${c})"`;
+  const trip = () => E.activeTrip(S, today());
+
+  // In-page confirmation (works where the browser's confirm() is blocked, and looks better on iPad).
+  function ask(msg) {
+    return new Promise((res) => {
+      const d = document.createElement('div'); d.className = 'modal';
+      d.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true" aria-label="Confirm"><p>${esc(msg)}</p><div class="actions"><button class="btn" data-y type="button">Yes</button><button class="btn alt" data-n type="button">Cancel</button></div></div>`;
+      document.body.appendChild(d);
+      const done = (v) => { d.remove(); res(v); };
+      $('[data-y]', d).onclick = () => done(true); $('[data-n]', d).onclick = () => done(false);
+      d.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(false); });
+      $('[data-n]', d).focus();
+    });
+  }
+
+  let toastTimer;
+  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3800); }
+
+  async function save(store, obj) {
+    const arr = S[store]; const i = arr.findIndex((x) => x.id === obj.id);
+    if (i >= 0) arr[i] = obj; else arr.push(obj);
+    await DB.put(store, obj);
+  }
+  async function remove(store, id) { S[store] = S[store].filter((x) => x.id !== id); await DB.del(store, id); }
+  const saveSettings = () => DB.saveSettings(S.settings);
+
+  // ---------- icons ----------
+  const ICON = {
+    dash: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
+    dest: '<path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    acc: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/>',
+    exp: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+    book: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    sim: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'
+  };
+  const TABS = [['dash', 'Dashboard'], ['dest', 'Destinations'], ['acc', 'Accounts'], ['exp', 'Expenses'], ['book', 'Bookings'], ['sim', 'Simulator']];
+
+  // ---------- shared text ----------
+  function srcText(r) {
+    const c = r.country || 'this trip', t = S.settings.trustDays;
+    if (r.src === 'actual') return `Your own spending: average of ${plural(r.n, 'logged day', 'logged days')} in ${c}.`;
+    if (r.src === 'blend') return `Mixing ${c} price estimates with ${r.n} of ${t} logged days. Your own numbers take over after ${t}.`;
+    if (r.src === 'seed') return `Typical ${c} prices (starter estimates). Log ${t} days and this switches to your own spending.`;
+    if (r.src === 'history') return `Based on your earlier visits to ${c}.`;
+    if (r.src === 'overall') return 'Based on your spending in other places so far.';
+    return 'No spending data or price estimates yet. Add expenses, or add prices for this country in Settings.';
+  }
+
+  // ---------- Dashboard ----------
+  function setupView() {
+    const countries = Object.keys(S.settings.destPrices).sort();
+    return `<section>
+      <h1 style="font-size:1.5rem;font-weight:750">Set up your first trip</h1>
+      <p class="muted" style="margin-top:6px">Four things, about a minute. You can change all of them later.</p>
+    </section>
+    <section><form class="form" data-form="setup">
+      <div class="row"><label>Trip name<input name="trip" required value="Summer 2027" autocomplete="off"></label>
+        <label>Start date<input type="date" name="start" required value="${today()}"></label></div>
+      <div class="row"><label>First country<input name="country" list="countries" placeholder="Thailand" autocomplete="off"></label>
+        <label>First city (optional)<input name="city" placeholder="Bangkok" autocomplete="off"></label></div>
+      <datalist id="countries">${countries.map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
+      <div class="row"><label>Main currency (totals are shown in this)<select name="main">${curOpts(S.settings.mainCurrency)}</select></label>
+        <label>Emergency reserve, in main currency<input name="reserve" inputmode="decimal" placeholder="300"></label></div>
+      <div class="row"><label>First account<input name="accName" placeholder="Alipay" autocomplete="off"></label>
+        <label>Account currency<select name="accCur">${curOpts(S.settings.mainCurrency)}</select></label>
+        <label>Balance now<input name="accBal" inputmode="decimal" placeholder="2000"></label></div>
+      <div class="actions"><button class="btn" type="submit">Start tracking</button></div>
+    </form></section>`;
+  }
+
+  function alertsFor(f) {
+    const A = [], t = today();
+    const un = f.warnings.find((w) => w.kind === 'unrecorded');
+    if (un) A.push({ tone: '', text: `${plural(un.n, 'day has', 'days have')} no expenses. The forecast uses an estimate of ${mc(un.amount)} until you review ${un.n === 1 ? 'it' : 'them'}.`, tab: 'exp', label: 'Review days' });
+    if (f.trip && f.trip.start <= t && !S.expenses.some((e) => e.date === t && E.DAY_CATS.concat('occasional').includes(e.category))) A.push({ tone: 'info', text: 'Nothing recorded for today yet.', tab: 'exp', label: 'Add expense' });
+    const lr = S.settings.lastFullReconcile;
+    if (!lr || E.dn(t) - E.dn(lr) > 7) A.push({ tone: 'info', text: lr ? `Last balance check was ${fdateY(lr)}.` : 'You have not checked your real balances yet.', tab: 'acc', label: 'Check balances' });
+    f.warnings.forEach((w) => {
+      if (w.kind === 'beyond') A.push({ tone: 'bad', text: `Due after your money runs out: ${w.items.map((i) => esc(i.name)).join(', ')}.`, tab: 'book', label: 'See bookings' });
+      if (w.kind === 'reserve-breach') A.push({ tone: 'bad', text: 'Your spendable money is already below your reserve. You are living on the reserve.', tab: 'sim', label: 'Try changes' });
+      if (w.kind === 'no-data') A.push({ tone: 'info', text: 'No cost data for this country yet. Add price estimates in Settings, or log a few days.', tab: 'settings', label: 'Open settings' });
+      if (w.kind === 'missing-rates') A.push({ tone: 'bad', text: `No exchange rate for ${w.cur.join(', ')}. Amounts are counted 1:1 until you add one.`, tab: 'settings', label: 'Add rate' });
+    });
+    if (!S.settings.ratesConfirmed) A.push({ tone: 'info', text: 'Exchange rates are starter values, not live. Check them against your bank or Alipay.', tab: 'settings', label: 'Update rates' });
+    return A;
+  }
+
+  function stripHtml(f) {
+    const unl = f.unlimitedReserve, span = unl ? 120 : Math.max(1, Math.ceil(f.daysReserve));
+    const x = (d) => Math.min(100, Math.max(0, (d / span) * 100));
+    const normalW = f.unlimitedNormal ? 100 : x(f.daysNormal);
+    const marks = f.unpaid.map((c) => ({ c, d: E.dn(c.due) - E.dn(f.today) })).filter((m) => m.d >= 0 && m.d <= span)
+      .map((m) => `<i class="mk" style="left:calc(22px + (100% - 22px) * ${x(m.d) / 100})" title="${esc(m.c.name)}: ${mc(m.c.amount)}, ${fdate(m.c.due)}"></i>`).join('');
+    return `<div class="strip" role="img" aria-label="Runway: ${Math.floor(f.daysNormal)} days of spendable money">
+      <span class="thr"></span>
+      <span class="res" style="left:calc(22px + (100% - 22px) * ${normalW / 100})"></span>
+      <span class="fuel" style="width:calc((100% - 22px) * ${normalW / 100})"></span>
+      <span class="cl"></span>${marks}</div>
+      <div class="legend"><span><i style="background:rgba(43,181,186,.5)"></i>Spendable money</span><span><i style="background:repeating-linear-gradient(135deg,#e5a912 0 4px,#6b5612 4px 8px)"></i>Protected reserve</span><span><i style="background:transparent;border-left:3px solid #e5a912;border-radius:0;width:6px"></i>Booking due</span></div>`;
+  }
+
+  function viewDash(f) {
+    if (!S.trips.length || !S.accounts.length) return setupView();
+    const days = f.unlimitedNormal ? '2+' : String(Math.floor(f.daysNormal));
+    const noData = f.dailyTotal <= 0;
+    const alerts = alertsFor(f);
+    const d = f.daily, r = f.rates;
+    const cat = (c, label) => `<tr><td><span class="dot" ${catColor(c)}></span> ${label}</td><td>${mc(d[c])}</td></tr>`;
+    return `<section class="hero ${noData ? 'is-empty' : ''}">
+      <p class="hero-k">You can keep travelling for</p>
+      <div class="hero-n"><b>${noData ? 'No data' : days}</b><span>${noData ? '' : f.unlimitedNormal ? 'years' : f.daysNormal >= 1.5 || f.daysNormal < 1 ? 'days' : 'day'}</span></div>
+      <p class="hero-s">${noData ? 'Add an expense or a destination price to see your runway.' : f.unlimitedNormal ? 'Your spendable money lasts longer than two years at this rate.' : f.daysNormal < 1 ? `Spendable money is gone ${f.runOut === f.today ? 'today' : 'on ' + fdateY(f.runOut)}.` : `Spendable money runs out around <b>${fdateY(f.runOut)}</b>.`}</p>
+      ${noData ? '' : stripHtml(f)}
+      ${noData || f.reserve <= 0 ? '' : `<p class="hero-r">${f.unlimitedReserve ? 'With the reserve you could go beyond two years.' : `Using the ${mc(f.reserve)} reserve adds <b>${Math.max(0, Math.floor(f.daysReserve) - Math.floor(f.daysNormal))} days</b>, until ${fdateY(f.runOutReserve)}. Only do that in an emergency.`}</p>`}
+    </section>
+    ${alerts.length ? `<section><div class="alerts">${alerts.map((a) => `<div class="alert ${a.tone}"><span>${a.text}</span><button class="btn alt sm" data-act="tab" data-tab="${a.tab}">${a.label}</button></div>`).join('')}</div></section>` : ''}
+    <section><div class="head"><h2>Where your money stands</h2></div>
+      <table class="ledger">
+        <tr><td>In your accounts</td><td>${mc(f.total)}</td></tr>
+        <tr class="minus"><td>Days not recorded yet<small>estimate</small></td><td>${f.provisional ? '−' + mc(f.provisional) : mc(0)}</td></tr>
+        <tr class="minus"><td>Bookings still to pay</td><td>${f.commitments ? '−' + mc(f.commitments) : mc(0)}</td></tr>
+        <tr class="minus"><td>Protected reserve</td><td>${f.reserve ? '−' + mc(f.reserve) : mc(0)}</td></tr>
+        <tr class="sum"><td>Spendable</td><td>${mc(f.spendable)}</td></tr>
+      </table></section>
+    <section><div class="head"><h2>What a normal day costs${r.country ? ' in ' + esc(r.country) : ''}</h2><button class="link" data-act="tab" data-tab="sim">Try changes</button></div>
+      <table class="ledger">
+        ${cat('food', 'Food')}${cat('accommodation', 'Accommodation, per night')}${cat('local', 'Local transport')}${cat('activities', 'Activities and tours')}${cat('other', 'Other')}
+        <tr class="minus"><td><span class="dot" ${catColor('occasional')}></span> Souvenirs and extras<small>${mc(f.disc)} a week</small></td><td>${mc(d.discretionary)}</td></tr>
+        <tr class="sum"><td>Per day</td><td>${mc(f.dailyTotal)}</td></tr>
+      </table>
+      <p class="muted" style="margin-top:8px"><small>${srcText(r)} Nights already covered by a booking cost nothing extra here.</small></p>
+    </section>`;
+  }
+
+  // ---------- Destinations ----------
+  function viewDest(f) {
+    const tr = f.trip;
+    const stays = tr ? S.stays.filter((s) => s.tripId === tr.id).sort((a, b) => (a.start < b.start ? -1 : 1)) : [];
+    const byCountry = [];
+    stays.forEach((s) => { let g = byCountry.find((x) => x.country === s.country); if (!g) byCountry.push((g = { country: s.country, stays: [] })); g.stays.push(s); });
+    const last = stays[stays.length - 1];
+    const st = E.stats(S, today(), UI.statsBy);
+    const countries = Object.keys(S.settings.destPrices).sort();
+    return `<section><div class="head"><h2>Trips</h2><button class="link" data-act="new-trip">${UI.showTrip ? 'Cancel' : 'New trip'}</button></div>
+      ${S.trips.length ? `<label>Active trip<select data-change="set-trip">${S.trips.map((t) => `<option value="${t.id}" ${tr && t.id === tr.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : '<p class="muted">No trips yet.</p>'}
+      ${UI.showTrip || !S.trips.length ? `<form class="form" data-form="trip" style="margin-top:12px">
+        <div class="row"><label>Trip name<input name="name" required placeholder="Summer 2027" autocomplete="off"></label>
+        <label>Start date<input type="date" name="start" required value="${today()}"></label>
+        <label>End date (optional)<input type="date" name="end"></label>
+        <label>Travel style<select name="style"><option value="shoestring">Shoestring (-20% on estimates)</option><option value="balanced" selected>Balanced</option><option value="comfortable">Comfortable (+40%)</option></select></label></div>
+        <div class="actions"><button class="btn" type="submit">Create trip</button></div></form>` : ''}
+    </section>
+    ${tr ? `<section><div class="head"><h2>${esc(tr.name)}: where you stay</h2></div>
+      ${byCountry.length ? `<ul class="tree">${byCountry.map((g) => `<li><b>${esc(g.country || 'Somewhere')}</b><ul>${g.stays.map((s) => `<li><span>${esc(s.city || 'Anywhere')} <small>${fdate(s.start)}${s.end ? ' to ' + fdate(s.end) : ' onwards'}</small></span><button class="link danger" data-act="del-stay" data-id="${s.id}">Remove</button></li>`).join('')}</ul></li>`).join('')}</ul>` : '<p class="muted">Add your first stay below. Each country gets its own cost estimates, and your budget stays one pot.</p>'}
+      <form class="form" data-form="stay" style="margin-top:12px">
+        <div class="row"><label>Country<input name="country" list="countries" required placeholder="Thailand" autocomplete="off"></label>
+        <label>City<input name="city" placeholder="Bangkok" autocomplete="off"></label>
+        <label>Arrive<input type="date" name="start" required value="${last && last.end ? last.end : last ? addDaysISO(last.start, 7) : tr.start}"></label>
+        <label>Leave (optional)<input type="date" name="end"></label></div>
+        <datalist id="countries">${countries.map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
+        <div class="actions"><button class="btn" type="submit">Add stay</button></div></form></section>` : ''}
+    <section><div class="head"><h2>What you actually spent</h2>
+      <div class="seg" role="group" aria-label="Group by">${[['country', 'Country'], ['city', 'City'], ['trip', 'Trip']].map(([k, l]) => `<button data-act="stats-by" data-by="${k}" aria-pressed="${UI.statsBy === k}">${l}</button>`).join('')}</div></div>
+      ${st.length && st.some((g) => g.total > 0 || g.loggedDays) ? st.map(statCard).join('') : '<div class="empty"><b>No spending yet</b><span class="muted">Averages by country, city and trip appear here as you log expenses. They also become the starting estimate when you visit a place again.</span></div>'}
+    </section>`;
+  }
+  function addDaysISO(d, k) { return E.addDays(d, k); }
+  function statCard(g) {
+    const tot = Object.values(g.totals).reduce((s, v) => s + v, 0) || 1;
+    const per = (label, v) => `<div><span>${label}</span><b>${v > 0 ? mc(v) : 'n/a'}</b></div>`;
+    return `<div class="stat"><div class="t"><b>${esc(g.key)}</b><b>${mc(g.total)}</b></div>
+      <small class="muted">${plural(g.days, 'day', 'days')} tracked, ${g.loggedDays} with expenses${g.loggedDays >= 3 && UI.statsBy === 'country' ? '. Used as the starting estimate next visit' : ''}</small>
+      <div class="kv">${per('Food / day', g.perDay.food)}${per('Local transport / day', g.perDay.local)}${per('Activities / day', g.perDay.activities)}${per('Other / day', g.perDay.other)}${per('Accommodation / night', g.perNight)}</div>
+      <div class="share" aria-hidden="true">${E.ALL_CATS.filter((c) => g.totals[c]).map((c) => `<i ${catColor(c)} style="width:${(g.totals[c] / tot) * 100}%" title="${E.CAT_LABEL[c]}: ${mc(g.totals[c])}"></i>`).join('')}</div>
+      <div class="chips" style="margin-top:8px">${E.ALL_CATS.filter((c) => g.totals[c]).map((c) => `<small><span class="dot" ${catColor(c)}></span> ${E.CAT_LABEL[c]} ${mc(g.totals[c])}</small>`).join('')}</div></div>`;
+  }
+
+  // ---------- Accounts ----------
+  function viewAcc(f) {
+    const lr = S.settings.lastFullReconcile;
+    return `<section><div class="head"><h2>Accounts</h2><small class="muted">${S.accounts.length ? mc(f.total) + ' in total' : ''}</small></div>
+      ${S.accounts.length ? `<ul class="list">${S.accounts.map((a) => { const b = E.accountBalance(S, a.id); return `<li><div><b>${esc(a.name)}</b> <small>${a.currency}</small></div><div class="amt">${money(b, a.currency)}</div>
+        <div class="sub"><small class="muted">${a.currency !== S.settings.mainCurrency ? '≈ ' + mc(E.toMain(S, b, a.currency)) + ' · ' : ''}${a.lastReconciled ? 'checked ' + fdate(a.lastReconciled) : 'not checked yet'}</small><button class="link danger" data-act="del-account" data-id="${a.id}">Remove</button></div></li>`; }).join('')}</ul>` : '<div class="empty"><b>No accounts yet</b><span class="muted">Add Alipay, a bank account or cash. Balances are typed in by you. Nothing connects to your bank.</span></div>'}
+      <form class="form" data-form="account" style="margin-top:12px"><div class="row">
+        <label>Name<input name="name" required placeholder="Chilean bank" autocomplete="off"></label>
+        <label>Currency<select name="cur">${curOpts(S.settings.mainCurrency)}</select></label>
+        <label>Balance now<input name="bal" inputmode="decimal" required placeholder="0"></label></div>
+        <div class="actions"><button class="btn" type="submit">Add account</button></div></form></section>
+    ${S.accounts.length > 1 ? `<section><div class="head"><h2>Move money between your accounts</h2></div>
+      <form class="form" data-form="transfer"><div class="row">
+        <label>From<select name="from">${accOpts(S.accounts[0].id)}</select></label>
+        <label>To<select name="to">${accOpts(S.accounts[1].id)}</select></label></div><div class="row">
+        <label>Amount leaving<input name="out" inputmode="decimal" required></label>
+        <label>Amount arriving <small>(edit if fees apply)</small><input name="in" inputmode="decimal"></label>
+        <label>Date<input type="date" name="date" value="${today()}"></label></div>
+        <small class="muted">A transfer changes both balances. It is not an expense and does not touch your budget.</small>
+        <div class="actions"><button class="btn" type="submit">Move money</button></div></form></section>` : ''}
+    ${S.accounts.length ? `<section><div class="head"><h2>Weekly balance check</h2><small class="muted">${lr ? 'Last: ' + fdateY(lr) : 'Never'}</small></div>
+      <form class="form" data-form="reconcile">
+        <small class="muted">Type what each account really shows. Any gap is saved as a correction. Your earlier entries stay.</small>
+        ${S.accounts.map((a) => `<label>${esc(a.name)} <small>app says ${money(E.accountBalance(S, a.id), a.currency)}</small><input name="r_${a.id}" inputmode="decimal" placeholder="${E.accountBalance(S, a.id).toFixed(2)}"><small data-diff="${a.id}"></small></label>`).join('')}
+        <div class="actions"><button class="btn" type="submit">Save balances</button></div></form></section>` : ''}
+    ${recentMoves()}`;
+  }
+  function recentMoves() {
+    const items = [].concat(
+      S.transfers.map((t) => ({ d: t.date, html: `Moved ${money(t.amountOut, accCur(t.fromId))} from ${esc(accName(t.fromId))} to ${esc(accName(t.toId))} (${money(t.amountIn, accCur(t.toId))})`, id: t.id, st: 'transfers' })),
+      S.adjustments.map((j) => ({ d: j.date, html: `Balance correction on ${esc(accName(j.accountId))}: ${j.amount > 0 ? '+' : ''}${money(j.amount, accCur(j.accountId))}`, id: j.id, st: 'adjustments' }))
+    ).sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 8);
+    if (!items.length) return '';
+    return `<section><div class="head"><h2>Recent transfers and corrections</h2></div><ul class="list">${items.map((i) => `<li><span>${i.html}<br><small class="muted">${fdateY(i.d)}</small></span><button class="link danger" data-act="del-move" data-store="${i.st}" data-id="${i.id}">Undo</button></li>`).join('')}</ul></section>`;
+  }
+  const accName = (id) => (S.accounts.find((a) => a.id === id) || {}).name || 'deleted account';
+  const accCur = (id) => (S.accounts.find((a) => a.id === id) || {}).currency || S.settings.mainCurrency;
+
+  // ---------- Expenses ----------
+  function viewExp(f) {
+    if (!S.accounts.length) return '<section><div class="empty"><b>Add an account first</b><span class="muted">Each expense is paid from an account.</span><div><button class="btn" data-act="tab" data-tab="acc">Add account</button></div></div></section>';
+    const ed = UI.editing ? S.expenses.find((e) => e.id === UI.editing) : null;
+    if (ed) UI.expCat = ed.category;
+    const accSel = ed ? ed.accountId : UI.expAcc && S.accounts.some((a) => a.id === UI.expAcc) ? UI.expAcc : S.accounts[0].id;
+    const nights = ed && ed.category === 'accommodation' ? E.nightsOf(ed.from || ed.date, ed.to || E.addDays(ed.from || ed.date, 1)) : 1;
+    const recent = S.expenses.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 40);
+    const groups = []; recent.forEach((e) => { let g = groups[groups.length - 1]; if (!g || g.d !== e.date) groups.push((g = { d: e.date, items: [] })); g.items.push(e); });
+    return `<section><div class="head"><h2>${ed ? 'Edit expense' : 'Add an expense'}</h2>${ed ? '<button class="link" data-act="cancel-edit">Cancel</button>' : ''}</div>
+      <form class="form" data-form="expense" id="expForm">
+        <div class="chips" role="group" aria-label="Category">${E.ALL_CATS.map((c) => `<button type="button" class="chip" data-act="set-cat" data-cat="${c}" ${catColor(c)} aria-pressed="${UI.expCat === c}"><i></i>${E.CAT_LABEL[c]}</button>`).join('')}</div>
+        <div class="row"><label>Amount<input name="amount" inputmode="decimal" required placeholder="0" value="${ed ? ed.amount : ''}" autocomplete="off"></label>
+          <label>Paid with<select name="acc">${accOpts(accSel)}</select></label>
+          <label>Date<input type="date" name="date" value="${ed ? ed.date : UI.expDate || today()}"></label></div>
+        <div class="row">
+          <label data-cats="accommodation" hidden>Nights<input name="nights" inputmode="numeric" value="${nights}"></label>
+          <label data-cats="occasional" hidden>Type<select name="kind"><option value="discretionary" ${ed && !ed.essential ? 'selected' : ''}>Nice to have (souvenirs, clothes)</option><option value="essential" ${ed && ed.essential ? 'selected' : ''}>Essential (broken shoes, lost charger)</option></select></label>
+          <label class="check" data-cats="other" hidden><input type="checkbox" name="oneOff" ${ed && ed.oneOff ? 'checked' : ''}> One-off, like a SIM or insurance. Keep it out of my daily average.</label>
+          <label>Note (optional)<input name="note" autocomplete="off" value="${esc(ed ? ed.note : '')}"></label></div>
+        <small class="muted" data-cats="intl" hidden>International transport lowers your money but never changes your local transport average.</small>
+        <small class="muted" data-cats="occasional" hidden>Occasional purchases lower your money but do not raise your daily average.</small>
+        <div class="actions"><button class="btn" type="submit">${ed ? 'Save changes' : 'Add expense'}</button></div></form></section>
+    ${reviewHtml(f)}
+    <section><div class="head"><h2>Recent expenses</h2></div>
+      ${groups.length ? groups.map((g) => `<div class="day-h">${fdateY(g.d)}</div><ul class="list">${g.items.map((e) => `<li><div><span class="dot" ${catColor(e.category)}></span> <b>${E.CAT_LABEL[e.category]}</b>${e.note ? ' <small class="muted">' + esc(e.note) + '</small>' : ''}${e.fromEstimate ? ' <span class="badge planned">estimate</span>' : ''}${e.essential ? ' <span class="badge">essential</span>' : ''}${e.oneOff ? ' <span class="badge">one-off</span>' : ''}</div><div class="amt">${money(e.amount, e.currency)}</div>
+        <div class="sub"><small class="muted">${esc(accName(e.accountId))}${e.currency !== S.settings.mainCurrency ? ' · ≈ ' + mc(E.mainOf(S, e)) : ''}${e.category === 'accommodation' ? ' · ' + plural(E.nightsOf(e.from || e.date, e.to || E.addDays(e.from || e.date, 1)), 'night', 'nights') : ''}</small><span><button class="link" data-act="edit-exp" data-id="${e.id}">Edit</button> <button class="link danger" data-act="del-exp" data-id="${e.id}">Delete</button></span></div></li>`).join('')}</ul>`).join('') : '<div class="empty"><b>No expenses yet</b><span class="muted">Pick a category, type the amount, choose the account. That is it.</span></div>'}
+    </section>`;
+  }
+  function reviewHtml(f) {
+    const tr = f.trip; if (!tr) return '';
+    const rows = E.buildDays(S, today()).filter((r) => r.tripId === tr.id && r.prov).slice(-21).reverse();
+    if (!rows.length) return '';
+    return `<section><div class="head"><h2>Days to review</h2><small class="muted">${plural(rows.length, 'day', 'days')}</small></div>
+      <p class="muted" style="margin-bottom:6px"><small>You recorded nothing on these days. The forecast counts an estimate, but your account balances are untouched until you accept it. Amounts are in ${S.settings.mainCurrency}.</small></p>
+      ${rows.map((r) => `<div class="review" data-date="${r.date}"><div class="head" style="margin:0"><b>${fdate(r.date)}</b><small class="muted">${r.country ? esc(r.country) : ''}</small></div>
+        <div class="row">${E.PROV_CATS.map((c) => `<label>${E.CAT_LABEL[c].split(' (')[0]}<input name="${c}" inputmode="decimal" value="${r.prov[c].toFixed(2)}"></label>`).join('')}
+          <label>Paid with<select name="acc">${accOpts(UI.expAcc)}</select></label></div>
+        <div class="actions"><button class="btn sm" data-act="accept-day" data-date="${r.date}">Accept</button><button class="btn alt sm" data-act="zero-day" data-date="${r.date}">I spent nothing</button><button class="link" data-act="add-for-day" data-date="${r.date}">Enter real expenses</button></div></div>`).join('')}
+    </section>`;
+  }
+
+  // ---------- Bookings ----------
+  const BTYPES = [['accommodation', 'Accommodation'], ['intl', 'International transport'], ['local', 'Local transport'], ['activities', 'Activity or tour'], ['other', 'Other']];
+  const STATUS = { planned: 'Planned', booked: 'Booked, pay on arrival', paid: 'Paid' };
+  function viewBook(f) {
+    const list = S.bookings.slice().sort((a, b) => ((a.date || a.checkIn || '') < (b.date || b.checkIn || '') ? -1 : 1));
+    const unpaid = list.filter((b) => b.status !== 'paid');
+    const def = (f.rates && f.rates.country && E.COUNTRY_CUR[f.rates.country]) || S.settings.mainCurrency;
+    return `<section><div class="head"><h2>Bookings</h2><small class="muted">${unpaid.length ? mc(unpaid.reduce((s, b) => s + E.toMain(S, b.total, b.currency), 0)) + ' still to pay' : ''}</small></div>
+      ${list.length ? `<ul class="list">${list.map((b) => bookingRow(b)).join('')}</ul>` : '<div class="empty"><b>No bookings yet</b><span class="muted">Add hostels, flights, trains and tours before you pay. Unpaid ones are counted as money you already owe, once.</span></div>'}</section>
+    <section><div class="head"><h2>Add a booking</h2></div>
+      <form class="form" data-form="booking" id="bookForm">
+        <div class="row"><label>Type<select name="cat">${BTYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+          <label>Name<input name="name" required placeholder="Chiang Mai hostel" autocomplete="off"></label></div>
+        <div class="row"><label data-nonacc>Date<input type="date" name="date" value="${today()}"></label>
+          <label data-acc>Check-in<input type="date" name="in" value="${today()}"></label>
+          <label data-acc>Check-out<input type="date" name="out" value="${E.addDays(today(), 1)}"></label>
+          <label data-acc>Price is<select name="mode"><option value="total">Total for the stay</option><option value="night">Per night</option></select></label></div>
+        <div class="row"><label>Price<input name="price" inputmode="decimal" required></label>
+          <label>Currency<select name="cur">${curOpts(def)}</select></label>
+          <label>Status<select name="status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>
+        <div class="row" data-paid hidden><label>Paid from<select name="acc">${accOpts(UI.expAcc)}</select></label>
+          <label>Amount taken from account<input name="charged" inputmode="decimal" placeholder="same as price"></label>
+          <label>Paid on<input type="date" name="paidOn" value="${today()}"></label></div>
+        <div class="actions"><button class="btn" type="submit">Add booking</button></div></form></section>`;
+  }
+  function bookingRow(b) {
+    const nights = b.category === 'accommodation' && b.checkIn && b.checkOut ? E.nightsOf(b.checkIn, b.checkOut) : 0;
+    const when = nights ? `${fdate(b.checkIn)} to ${fdate(b.checkOut)} · ${plural(nights, 'night', 'nights')}` : fdate(b.date);
+    return `<li><div><b>${esc(b.name)}</b> <span class="badge ${b.status}">${STATUS[b.status]}</span></div><div class="amt">${money(b.total, b.currency)}</div>
+      <div class="sub"><small class="muted">${when}${b.currency !== S.settings.mainCurrency ? ' · ≈ ' + mc(E.toMain(S, b.total, b.currency)) : ''}</small>
+      <span>${b.status !== 'paid' ? `<button class="link" data-act="pay-booking" data-id="${b.id}">Mark paid</button> ` : ''}<button class="link danger" data-act="del-booking" data-id="${b.id}">Delete</button></span></div>
+      ${UI.paying === b.id ? `<form class="form" data-form="pay" data-id="${b.id}" style="grid-column:1/-1;margin-top:8px"><div class="row"><label>Paid from<select name="acc">${accOpts(UI.expAcc)}</select></label>
+        <label>Amount taken from account<input name="charged" inputmode="decimal" placeholder="${b.total}"></label><label>Paid on<input type="date" name="paidOn" value="${today()}"></label></div>
+        <div class="actions"><button class="btn sm" type="submit">Save payment</button><button type="button" class="link" data-act="pay-booking" data-id="${b.id}">Cancel</button></div></form>` : ''}</li>`;
+  }
+
+  // ---------- Simulator ----------
+  function simBase(f) {
+    const r = f.rates.rates;
+    return { food: r.food, local: r.local, activities: r.activities, other: r.other, accommodation: r.accommodation, disc: f.disc, oneOff: 0, planned: S.settings.includePlanned !== false };
+  }
+  function simResult(f) {
+    const b = UI.simBase, s = UI.sim, ov = {};
+    ['food', 'local', 'activities', 'other', 'accommodation'].forEach((k) => { if (Math.abs(s[k] - b[k]) > 0.004) ov[k] = s[k]; });
+    if (Math.abs(s.disc - b.disc) > 0.004) ov.discretionaryWeekly = s.disc;
+    if (s.oneOff > 0) ov.oneOffEssential = s.oneOff;
+    if (s.planned !== b.planned) ov.includePlanned = s.planned;
+    const sc = E.forecast(S, today(), ov);
+    const dd = sc.daysNormal - f.daysNormal;
+    const disp = (x) => (x.unlimitedNormal ? '2+ years' : plural(Math.floor(x.daysNormal), 'day', 'days'));
+    return `<div class="sim-out"><div><small class="muted">Now</small><div class="big">${f.unlimitedNormal ? '2+' : Math.floor(f.daysNormal)}</div><small>${f.unlimitedNormal ? 'years' : 'days'} · ${mc(f.dailyTotal)} a day</small></div>
+      <div><small class="muted">With your changes</small><div class="big">${sc.unlimitedNormal ? '2+' : Math.floor(sc.daysNormal)}</div><small>${sc.unlimitedNormal ? 'years' : 'days'} · ${mc(sc.dailyTotal)} a day</small></div></div>
+      <p style="margin-top:12px;font-size:1.05rem">${Math.abs(dd) < 0.5 || sc.unlimitedNormal && f.unlimitedNormal ? 'No real change yet.' : `<b class="delta ${dd > 0 ? 'pos' : 'neg'}">${dd > 0 ? '+' : '−'}${plural(Math.round(Math.abs(dd)), 'day', 'days')}</b> ${dd > 0 ? 'longer' : 'shorter'}${sc.runOut ? `, money runs out around ${fdateY(sc.runOut)}` : ''}.`}</p>`;
+  }
+  function viewSim(f) {
+    if (!S.accounts.length) return '<section><div class="empty"><b>Add an account first</b><span class="muted">The simulator needs your real balances to work from.</span></div></section>';
+    UI.simBase = simBase(f);
+    if (!UI.sim) UI.sim = Object.assign({}, UI.simBase);
+    const s = UI.sim, inp = (k, label, hint) => `<label>${label}<input data-sim="${k}" inputmode="decimal" value="${(+s[k]).toFixed(2)}"><small>${hint}</small></label>`;
+    const b = UI.simBase;
+    return `<section><div class="head"><h2>What if I spend differently?</h2><button class="link" data-act="sim-reset">Reset</button></div>
+      <p class="muted"><small>Nothing here changes your real expenses or balances. Amounts are in ${S.settings.mainCurrency}.</small></p></section>
+    <section><div class="actions"><button class="btn alt sm" data-act="sim-preset" data-p="food">Food 25% cheaper</button><button class="btn alt sm" data-act="sim-preset" data-p="beds">Beds 20% cheaper</button><button class="btn alt sm" data-act="sim-preset" data-p="nodisc">No souvenirs</button><button class="btn alt sm" data-act="sim-preset" data-p="doubledisc">Double souvenirs</button></div></section>
+    <section><div class="form"><div class="row">
+      ${inp('food', 'Food per day', 'now ' + mc(b.food))}${inp('local', 'Local transport per day', 'now ' + mc(b.local))}${inp('activities', 'Activities per day', 'now ' + mc(b.activities))}${inp('other', 'Other per day', 'now ' + mc(b.other))}
+      ${inp('accommodation', 'Accommodation per night', 'now ' + mc(b.accommodation) + ', only for nights without a booking')}${inp('disc', 'Souvenirs and clothes per week', 'now ' + mc(b.disc))}</div>
+      <label>One-off essential purchase now, such as replacement shoes<input data-sim="oneOff" inputmode="decimal" value="${s.oneOff || ''}" placeholder="0"><small>Takes money once. Never becomes a weekly habit.</small></label>
+      <label class="check"><input type="checkbox" data-sim-check="planned" ${s.planned ? 'checked' : ''}> Count "Planned" bookings as money I owe</label></div></section>
+    <section id="simOut">${simResult(f)}</section>`;
+  }
+
+  // ---------- Settings ----------
+  function viewSettings() {
+    const st = S.settings;
+    const prices = Object.keys(st.destPrices).sort();
+    return `<section><div class="head"><h2>Settings</h2></div>
+      <form class="form" data-form="general">
+        <div class="row"><label>Main currency<select name="main">${curOpts(st.mainCurrency)}</select></label>
+          <label>Protected reserve (${st.mainCurrency})<input name="reserve" inputmode="decimal" value="${st.reserve || 0}"></label></div>
+        <div class="row"><label>Average spending over<select name="window">${[7, 14, 30].map((n) => `<option value="${n}" ${st.window === n ? 'selected' : ''}>last ${n} days</option>`).join('')}</select></label>
+          <label>Switch to my own data after<select name="trust">${[3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${st.trustDays === n ? 'selected' : ''}>${n} logged days</option>`).join('')}</select></label>
+          <label>Souvenirs and clothes per week<input name="disc" inputmode="decimal" value="${st.discretionaryWeekly == null ? '' : st.discretionaryWeekly}" placeholder="Automatic from last 30 days"></label></div>
+        <label class="check"><input type="checkbox" name="planned" ${st.includePlanned !== false ? 'checked' : ''}> Count "Planned" bookings as money I owe</label>
+        <div class="actions"><button class="btn" type="submit">Save settings</button></div></form></section>
+    <section><div class="head"><h2>Exchange rates</h2><small class="muted">units per 1 USD</small></div>
+      <p class="muted" style="margin-bottom:8px"><small>${st.ratesConfirmed ? 'You have confirmed these rates.' : 'These are rough starter values, not live rates.'} Past expenses keep the rate they were saved at.</small></p>
+      <form data-form="rates"><div class="rate-grid">${currencies().map((c) => `<label>${c}<input name="rate_${c}" inputmode="decimal" value="${st.rates[c]}"></label>`).join('')}</div>
+        <div class="actions" style="margin-top:12px"><button class="btn" type="submit">Save rates</button></div></form>
+      <form class="form" data-form="addrate" style="margin-top:12px"><div class="row"><label>New currency code<input name="code" maxlength="3" placeholder="LAK" autocapitalize="characters" required></label><label>Units per 1 USD<input name="rate" inputmode="decimal" required></label></div><div class="actions"><button class="btn alt" type="submit">Add currency</button></div></form></section>
+    <section><details><summary>Destination prices (${prices.length} countries)</summary>
+      <p class="muted" style="margin:8px 0"><small>Daily USD estimates used until you have your own data. These are rough starter numbers for a budget to mid-range traveller, not researched live prices. Edit them, or add a country.</small></p>
+      <form data-form="prices"><div class="table-wrap"><table class="grid"><tr><th>Country</th><th>Food</th><th>Bed</th><th>Local</th><th>Activities</th><th>Other</th></tr>
+        ${prices.map((c, i) => `<tr><td>${esc(c)}</td>${['food', 'accommodation', 'local', 'activities', 'other'].map((k) => `<td><input style="width:70px;min-height:36px;padding:6px" name="p_${i}_${k}" inputmode="decimal" value="${st.destPrices[c][k]}"></td>`).join('')}</tr>`).join('')}</table></div>
+        <div class="actions" style="margin-top:12px"><button class="btn" type="submit">Save prices</button></div></form>
+      <form class="form" data-form="addprice" style="margin-top:12px"><div class="row"><label>New country<input name="country" required></label><label>Food<input name="food" inputmode="decimal" required></label><label>Bed<input name="acc" inputmode="decimal" required></label><label>Local<input name="local" inputmode="decimal" required></label><label>Activities<input name="act" inputmode="decimal" required></label><label>Other<input name="other" inputmode="decimal" required></label></div><div class="actions"><button class="btn alt" type="submit">Add country</button></div></form></details></section>
+    <section><div class="head"><h2>Reminders</h2></div>
+      <p class="muted"><small>Web apps cannot send timed notifications without a paid server. This free route works: download the file, open it on your iPhone or iPad, and Calendar adds a daily and a weekly alert that follow you across time zones.</small></p>
+      <div class="actions" style="margin-top:10px"><button class="btn alt" data-act="ics">Download reminders</button></div>
+      <form class="form" data-form="remtimes" style="margin-top:10px"><div class="row"><label>Daily expense reminder at<input type="time" name="daily" value="${st.remDaily || '20:00'}"></label><label>Weekly balance check on Sundays at<input type="time" name="weekly" value="${st.remWeekly || '18:00'}"></label></div></form></section>
+    <section><div class="head"><h2>Your data</h2></div>
+      <p class="muted"><small>Everything is stored on this device only${DB.volatile ? '. <b>Storage is unavailable in this browser, so data will be lost when you close it.</b>' : '.'} Safari can clear website data after weeks of non-use. Export a backup now and then.</small></p>
+      <div class="actions" style="margin-top:10px"><button class="btn" data-act="export">Export backup</button><label class="btn alt" style="display:inline-block;cursor:pointer">Import backup<input type="file" accept="application/json,.json" data-change="import" hidden></label><button class="btn alt" data-act="persist">Ask browser to keep my data</button><button class="btn warn" data-act="reset">Erase everything</button></div></section>`;
+  }
+
+  // ---------- render ----------
+  function render() {
+    const f = E.forecast(S, today());
+    UI.f = f;
+    $('#tabs').innerHTML = TABS.map(([k, l]) => `<button data-act="tab" data-tab="${k}" ${UI.tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg><span>${l}</span></button>`).join('');
+    const tr = f.trip; $('#tripPill').textContent = tr ? tr.name : 'No trip yet';
+    const views = { dash: viewDash, dest: viewDest, acc: viewAcc, exp: viewExp, book: viewBook, sim: viewSim, settings: viewSettings };
+    $('#main').innerHTML = views[UI.tab](f);
+    syncForms();
+  }
+  function syncForms() {
+    const ef = $('#expForm');
+    if (ef) $$('[data-cats]', ef).forEach((el) => (el.hidden = el.dataset.cats !== UI.expCat));
+    const bf = $('#bookForm');
+    if (bf) {
+      const acc = bf.cat.value === 'accommodation';
+      $$('[data-acc]', bf).forEach((el) => (el.hidden = !acc)); $$('[data-nonacc]', bf).forEach((el) => (el.hidden = acc));
+      $('[data-paid]', bf).hidden = bf.status.value !== 'paid';
+    }
+  }
+  function go(tab) { UI.tab = tab; UI.editing = null; render(); window.scrollTo(0, 0); }
+
+  // ---------- actions ----------
+  async function addExpenseRecord(o) {
+    const acc = S.accounts.find((a) => a.id === o.accountId);
+    const e = Object.assign({ id: uid(), currency: acc.currency, main: E.toMain(S, o.amount, acc.currency), tripId: (trip() || {}).id }, o);
+    await save('expenses', e); return e;
+  }
+  async function dropEstimates(date, cat, exceptId) {
+    const gone = S.expenses.filter((e) => e.fromEstimate && e.date === date && e.category === cat && e.id !== exceptId);
+    for (const e of gone) await remove('expenses', e.id);
+    return gone.length;
+  }
+
+  const handlers = {
+    async setup(fd) {
+      const main = fd.get('main'); const reserve = num(fd.get('reserve')) || 0;
+      S.settings.mainCurrency = main; S.settings.reserve = reserve;
+      const t = { id: uid(), name: fd.get('trip').trim(), start: fd.get('start'), style: 'balanced' };
+      await save('trips', t); S.settings.activeTripId = t.id;
+      const country = (fd.get('country') || '').trim();
+      if (country) await save('stays', { id: uid(), tripId: t.id, country, city: (fd.get('city') || '').trim(), start: t.start });
+      const bal = num(fd.get('accBal'));
+      if (fd.get('accName').trim() || !isNaN(bal)) await save('accounts', { id: uid(), name: fd.get('accName').trim() || 'Main account', currency: fd.get('accCur'), opening: isNaN(bal) ? 0 : bal });
+      await saveSettings();
+      if (!S.accounts.length) toast('Trip created. Add an account to start.');
+      render();
+    },
+    async trip(fd) {
+      const t = { id: uid(), name: fd.get('name').trim(), start: fd.get('start'), end: fd.get('end') || undefined, style: fd.get('style') };
+      await save('trips', t); S.settings.activeTripId = t.id; UI.showTrip = false; await saveSettings(); toast('Trip created.'); render();
+    },
+    async stay(fd) {
+      const tr = trip(); if (!tr) return;
+      const start = fd.get('start'), country = fd.get('country').trim();
+      for (const s of S.stays.filter((x) => x.tripId === tr.id && !x.end && x.start < start)) await save('stays', Object.assign({}, s, { end: start }));
+      await save('stays', { id: uid(), tripId: tr.id, country, city: fd.get('city').trim(), start, end: fd.get('end') || undefined });
+      toast(S.settings.destPrices[country] ? 'Stay added. Estimates now follow this country.' : `Stay added. There are no price estimates for ${country} yet: add them in Settings, or log a few days.`);
+      render();
+    },
+    async account(fd) {
+      await save('accounts', { id: uid(), name: fd.get('name').trim(), currency: fd.get('cur'), opening: num(fd.get('bal')) || 0 });
+      if (!(S.settings.rates[fd.get('cur')] > 0)) toast('Add an exchange rate for that currency in Settings.'); else toast('Account added.');
+      render();
+    },
+    async transfer(fd) {
+      const from = fd.get('from'), to = fd.get('to'); if (from === to) return toast('Choose two different accounts.');
+      const out = num(fd.get('out')); if (!(out > 0)) return toast('Enter the amount leaving.');
+      let inn = num(fd.get('in')); if (!(inn > 0)) inn = E.fromMain(S, E.toMain(S, out, accCur(from)), accCur(to));
+      await save('transfers', { id: uid(), date: fd.get('date') || today(), fromId: from, toId: to, amountOut: out, amountIn: inn });
+      toast('Moved. Neither balance counts it as spending.'); render();
+    },
+    async reconcile(fd) {
+      let n = 0, filled = 0;
+      for (const a of S.accounts) {
+        const v = num(fd.get('r_' + a.id)); if (isNaN(v)) continue; filled++;
+        const diff = v - E.accountBalance(S, a.id);
+        if (Math.abs(diff) >= 0.005) { await save('adjustments', { id: uid(), date: today(), accountId: a.id, amount: diff }); n++; }
+        await save('accounts', Object.assign({}, a, { lastReconciled: today() }));
+      }
+      if (!filled) return toast('Type at least one real balance.');
+      if (filled === S.accounts.length) { S.settings.lastFullReconcile = today(); await saveSettings(); }
+      toast(n ? `Saved. ${plural(n, 'correction', 'corrections')} recorded.` : 'Saved. Everything matched.'); render();
+    },
+    async expense(fd) {
+      const cat = UI.expCat, amount = num(fd.get('amount')); if (!(amount > 0)) return toast('Enter an amount above zero.');
+      const accountId = fd.get('acc'), date = fd.get('date') || today(); UI.expAcc = accountId; UI.expDate = undefined;
+      const acc = S.accounts.find((a) => a.id === accountId);
+      const e = { id: UI.editing || uid(), date, category: cat, amount, currency: acc.currency, accountId, main: E.toMain(S, amount, acc.currency), tripId: (trip() || {}).id, note: fd.get('note').trim() };
+      if (UI.editing) { const o = S.expenses.find((x) => x.id === UI.editing); Object.assign(e, { bookingId: o.bookingId, fromEstimate: undefined, noBalance: o.noBalance }); }
+      if (cat === 'accommodation') { const n = Math.max(1, parseInt(fd.get('nights'), 10) || 1); e.from = date; e.to = E.addDays(date, n); }
+      if (cat === 'occasional') e.essential = fd.get('kind') === 'essential';
+      if (cat === 'other') e.oneOff = fd.get('oneOff') === 'on';
+      await save('expenses', e);
+      const dropped = E.DAY_CATS.includes(cat) ? await dropEstimates(date, cat, e.id) : 0;
+      const wasEdit = !!UI.editing; UI.editing = null;
+      toast(wasEdit ? 'Saved.' : dropped ? 'Added. It replaced the estimate for that day.' : 'Added.'); render();
+      const inp = $('#expForm [name=amount]'); if (inp && !wasEdit) inp.focus();
+    },
+    async booking(fd) {
+      const cat = fd.get('cat'), status = fd.get('status'); let price = num(fd.get('price')); if (!(price > 0)) return toast('Enter a price.');
+      const b = { id: uid(), name: fd.get('name').trim(), category: cat, currency: fd.get('cur'), status };
+      if (cat === 'accommodation') {
+        b.checkIn = fd.get('in'); b.checkOut = fd.get('out'); if (!(b.checkIn && b.checkOut && b.checkOut > b.checkIn)) return toast('Check-out must be after check-in.');
+        b.date = b.checkIn; const n = E.nightsOf(b.checkIn, b.checkOut); if (fd.get('mode') === 'night') price *= n;
+      } else b.date = fd.get('date');
+      b.total = price;
+      await save('bookings', b);
+      if (status === 'paid') { if (!S.accounts.length) return toast('Add an account to pay from.'); await payBooking(b, fd.get('acc'), num(fd.get('charged')), fd.get('paidOn')); }
+      toast('Booking added.'); render();
+    },
+    async pay(fd, form) {
+      const b = S.bookings.find((x) => x.id === form.dataset.id); UI.paying = null;
+      await payBooking(b, fd.get('acc'), num(fd.get('charged')), fd.get('paidOn')); toast('Marked paid. The money left your account once.'); render();
+    },
+    async general(fd) {
+      const st = S.settings, main = fd.get('main');
+      let factor = 1; // amounts typed in this form are in the OLD main currency until we convert
+      if (main !== st.mainCurrency) {
+        if (!(st.rates[main] > 0) || !(st.rates[st.mainCurrency] > 0)) return toast('Add exchange rates for both currencies first.');
+        if (!await ask(`Switch main currency to ${main}? Past expenses are converted at today's rates.`)) return;
+        factor = st.rates[main] / st.rates[st.mainCurrency];
+        for (const e of S.expenses) { e.main = E.mainOf(S, e) * factor; await DB.put('expenses', e); }
+        st.mainCurrency = main;
+      }
+      st.reserve = (num(fd.get('reserve')) || 0) * factor; st.window = +fd.get('window'); st.trustDays = +fd.get('trust');
+      const dv = num(fd.get('disc')); st.discretionaryWeekly = isNaN(dv) ? null : dv * factor; st.includePlanned = fd.get('planned') === 'on';
+      await saveSettings(); UI.sim = null; toast('Saved.'); render();
+    },
+    async rates(fd) { currencies().forEach((c) => { const v = num(fd.get('rate_' + c)); if (v > 0) S.settings.rates[c] = v; }); S.settings.ratesConfirmed = true; await saveSettings(); toast('Rates saved.'); render(); },
+    async addrate(fd) { const c = fd.get('code').trim().toUpperCase(), v = num(fd.get('rate')); if (c.length !== 3 || !(v > 0)) return toast('Enter a 3-letter code and a rate.'); S.settings.rates[c] = v; await saveSettings(); toast(c + ' added.'); render(); },
+    async prices(fd) { Object.keys(S.settings.destPrices).sort().forEach((c, i) => ['food', 'accommodation', 'local', 'activities', 'other'].forEach((k) => { const v = num(fd.get(`p_${i}_${k}`)); if (v >= 0) S.settings.destPrices[c][k] = v; })); await saveSettings(); toast('Prices saved.'); render(); },
+    async addprice(fd) { const c = fd.get('country').trim(); S.settings.destPrices[c] = { cur: 'USD', food: num(fd.get('food')), accommodation: num(fd.get('acc')), local: num(fd.get('local')), activities: num(fd.get('act')), other: num(fd.get('other')) }; await saveSettings(); toast(c + ' added (USD per day).'); render(); },
+    async remtimes(fd) { S.settings.remDaily = fd.get('daily'); S.settings.remWeekly = fd.get('weekly'); await saveSettings(); }
+  };
+
+  async function payBooking(b, accountId, charged, paidOn) {
+    const acc = S.accounts.find((a) => a.id === accountId) || S.accounts[0];
+    const amount = charged > 0 ? charged : E.fromMain(S, E.toMain(S, b.total, b.currency), acc.currency);
+    const o = { date: paidOn || today(), category: b.category, amount, accountId: acc.id, note: b.name, bookingId: b.id };
+    if (b.category === 'accommodation') { o.from = b.checkIn; o.to = b.checkOut; }
+    const e = await addExpenseRecord(o);
+    UI.expAcc = acc.id; await save('bookings', Object.assign(b, { status: 'paid', expenseId: e.id }));
+  }
+
+  async function reviewDay(date, accept) {
+    const box = $(`.review[data-date="${date}"]`); const tr = trip(); if (!box || !tr) return;
+    const accId = $('[name=acc]', box).value; UI.expAcc = accId;
+    const acc = S.accounts.find((a) => a.id === accId);
+    if (accept) {
+      const absorbed = S.settings.lastFullReconcile && date <= S.settings.lastFullReconcile;
+      for (const c of E.PROV_CATS) {
+        const v = num($(`[name=${c}]`, box).value);
+        if (v > 0) await save('expenses', { id: uid(), date, category: c, amount: E.fromMain(S, v, acc.currency), currency: acc.currency, accountId: accId, main: v, tripId: tr.id, fromEstimate: true, noBalance: !!absorbed, note: 'Estimate' });
+      }
+    }
+    await save('reviews', { id: tr.id + '|' + date, tripId: tr.id, date });
+    toast(accept ? 'Estimate accepted. Edit or replace it any time by entering real expenses.' : 'Marked as zero spending.'); render();
+  }
+
+  // ---------- backup, reminders ----------
+  function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+  function icsFile() {
+    const dt = today().replace(/-/g, ''); const dTime = (S.settings.remDaily || '20:00').replace(':', '') + '00', wTime = (S.settings.remWeekly || '18:00').replace(':', '') + '00';
+    const ev = (uidv, title, time, rule, body) => `BEGIN:VEVENT\r\nUID:${uidv}@travel-runway\r\nDTSTAMP:${dt}T000000Z\r\nDTSTART:${dt}T${time}\r\nDTEND:${dt}T${time}\r\nRRULE:${rule}\r\nSUMMARY:${title}\r\nDESCRIPTION:${body}\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:${title}\r\nEND:VALARM\r\nEND:VEVENT\r\n`;
+    return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Travel Runway//EN\r\n' + ev('daily', 'Log today\'s travel expenses', dTime, 'FREQ=DAILY', 'Open Travel Runway and add today\'s spending.') + ev('weekly', 'Check real account balances', wTime, 'FREQ=WEEKLY;BYDAY=SU', 'Open Travel Runway, Accounts, Weekly balance check.') + 'END:VCALENDAR\r\n';
+  }
+
+  // ---------- events ----------
+  document.addEventListener('click', async (ev) => {
+    const el = ev.target.closest('[data-act]'); if (!el) return;
+    const a = el.dataset.act, id = el.dataset.id;
+    if (a === 'tab') return go(el.dataset.tab);
+    if (a === 'set-cat') { UI.expCat = el.dataset.cat; $$('#expForm .chip').forEach((c) => c.setAttribute('aria-pressed', c.dataset.cat === UI.expCat)); return syncForms(); }
+    if (a === 'new-trip') { UI.showTrip = !UI.showTrip; return render(); }
+    if (a === 'stats-by') { UI.statsBy = el.dataset.by; return render(); }
+    if (a === 'del-stay') { if (await ask('Remove this stay? Expenses are kept.')) { await remove('stays', id); render(); } return; }
+    if (a === 'del-account') { if (S.expenses.some((e) => e.accountId === id) || S.transfers.some((t) => t.fromId === id || t.toId === id)) return toast('This account has transactions, so it cannot be removed.'); if (await ask('Remove this account?')) { await remove('accounts', id); render(); } return; }
+    if (a === 'del-move') { await remove(el.dataset.store, id); return render(); }
+    if (a === 'edit-exp') { UI.editing = id; render(); return window.scrollTo(0, 0); }
+    if (a === 'cancel-edit') { UI.editing = null; return render(); }
+    if (a === 'del-exp') {
+      const e = S.expenses.find((x) => x.id === id); if (!await ask('Delete this expense? The money goes back to the account.')) return;
+      if (e && e.bookingId) { const b = S.bookings.find((x) => x.id === e.bookingId); if (b) { b.status = 'booked'; delete b.expenseId; await save('bookings', b); } }
+      await remove('expenses', id); return render();
+    }
+    if (a === 'accept-day') return reviewDay(el.dataset.date, true);
+    if (a === 'zero-day') return reviewDay(el.dataset.date, false);
+    if (a === 'add-for-day') { UI.expDate = el.dataset.date; render(); return window.scrollTo(0, 0); }
+    if (a === 'pay-booking') { UI.paying = UI.paying === id ? null : id; return render(); }
+    if (a === 'del-booking') {
+      const b = S.bookings.find((x) => x.id === id); if (!await ask('Delete this booking?' + (b && b.expenseId ? ' Its payment is deleted too and the money returns to the account.' : ''))) return;
+      if (b && b.expenseId) await remove('expenses', b.expenseId); await remove('bookings', id); return render();
+    }
+    if (a === 'sim-reset') { UI.sim = null; return render(); }
+    if (a === 'sim-preset') {
+      const p = el.dataset.p, s = UI.sim, b = UI.simBase;
+      if (p === 'food') s.food = b.food * 0.75; if (p === 'beds') s.accommodation = b.accommodation * 0.8; if (p === 'nodisc') s.disc = 0; if (p === 'doubledisc') s.disc = Math.max(b.disc * 2, 50);
+      return render();
+    }
+    if (a === 'export') return download(`travel-runway-backup-${today()}.json`, JSON.stringify({ app: 'travel-runway', v: 1, exported: new Date().toISOString(), state: S }), 'application/json');
+    if (a === 'ics') return download('travel-runway-reminders.ics', icsFile(), 'text/calendar');
+    if (a === 'persist') { const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false; return toast(ok ? 'Done. The browser will try to keep your data.' : 'Not granted. Install the app to your Home Screen and export backups regularly.'); }
+    if (a === 'reset') { if (await ask('Erase all trips, accounts and expenses on this device? Export a backup first if unsure.') && await ask('Really erase everything?')) { S = E.emptyState(); await DB.replaceAll(S); UI.sim = null; render(); toast('Everything erased.'); } }
+  });
+
+  document.addEventListener('submit', async (ev) => {
+    const form = ev.target.closest('form[data-form]'); if (!form) return; ev.preventDefault();
+    const h = handlers[form.dataset.form]; if (!h) return;
+    try { await h(new FormData(form), form); } catch (e) { console.error(e); toast('Something went wrong: ' + e.message); }
+  });
+
+  document.addEventListener('change', async (ev) => {
+    const t = ev.target, ch = t.dataset.change;
+    if (ch === 'set-trip') { S.settings.activeTripId = t.value; await saveSettings(); UI.sim = null; return render(); }
+    if (ch === 'import') {
+      const file = t.files[0]; if (!file) return;
+      try { const j = JSON.parse(await file.text()); if (j.app !== 'travel-runway' || !j.state) throw new Error('Not a Travel Runway backup.'); if (!await ask('Replace everything on this device with this backup?')) return;
+        S = Object.assign(E.emptyState(), j.state); S.settings = Object.assign(E.defaultSettings(), j.state.settings); await DB.replaceAll(S); UI.sim = null; render(); toast('Backup restored.'); } catch (e) { toast('Could not import: ' + e.message); }
+      return;
+    }
+    const f = t.form; if (!f) return;
+    if (f.id === 'bookForm' && (t.name === 'cat' || t.name === 'status')) syncForms();
+    if (f.dataset.form === 'transfer' && ['from', 'to'].includes(t.name)) transferHint(f);
+    if (t.dataset.simCheck) { UI.sim[t.dataset.simCheck] = t.checked; $('#simOut').innerHTML = simResult(UI.f); }
+  });
+
+  function transferHint(f) {
+    const out = num(f.out.value), inEl = f.in; if (inEl.dataset.touched || !(out > 0)) return;
+    const from = f.from.value, to = f.to.value;
+    inEl.value = E.fromMain(S, E.toMain(S, out, accCur(from)), accCur(to)).toFixed(2);
+  }
+  document.addEventListener('input', (ev) => {
+    const t = ev.target, f = t.form;
+    if (t.dataset.sim) { UI.sim[t.dataset.sim] = num(t.value) || 0; $('#simOut').innerHTML = simResult(UI.f); return; }
+    if (f && f.dataset.form === 'transfer') { if (t.name === 'in') t.dataset.touched = '1'; if (t.name === 'out') transferHint(f); }
+    if (f && f.dataset.form === 'reconcile' && t.name.startsWith('r_')) {
+      const id = t.name.slice(2), v = num(t.value), el = $(`[data-diff="${id}"]`, f);
+      el.textContent = isNaN(v) ? '' : (() => { const d = v - E.accountBalance(S, id); return Math.abs(d) < 0.005 ? 'Matches.' : `Difference ${d > 0 ? '+' : ''}${money(d, accCur(id))} will be recorded.`; })();
+    }
+  });
+
+  // ---------- start ----------
+  async function init() {
+    let warned = 0;
+    DB.onError = () => { if (Date.now() - warned > 15000) { warned = Date.now(); toast('Could not save to this device. What you see is not stored yet. Close other tabs, reopen the app, and export a backup.'); } };
+    await DB.open();
+    S = await DB.loadAll(E.emptyState());
+    if (!S.settings.activeTripId && S.trips.length) S.settings.activeTripId = S.trips[S.trips.length - 1].id;
+    UI.expAcc = S.accounts[0] && S.accounts[0].id;
+    render();
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !['exp', 'book', 'settings'].includes(UI.tab) && !document.activeElement.closest('form')) render(); });
+  }
+  window.TR = { get S() { return S; }, render, UI };
+  init();
+})();
