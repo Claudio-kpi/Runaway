@@ -14,6 +14,7 @@
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const num = (v) => { const n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : NaN; };
   const fdate = (iso, y) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-AU', Object.assign({ weekday: 'short', day: 'numeric', month: 'short' }, y ? { year: 'numeric' } : {})) : '');
+  const fshort = (iso, y) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-AU', Object.assign({ day: 'numeric', month: 'short' }, y && iso.slice(0, 4) !== today().slice(0, 4) ? { year: 'numeric' } : {})) : '');
   const fdateY = (iso) => fdate(iso, iso && iso.slice(0, 4) !== today().slice(0, 4));
   const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
   const fmtCache = {};
@@ -121,18 +122,22 @@
     return A;
   }
 
-  function stripHtml(f) {
-    const unl = f.unlimitedReserve, span = unl ? 120 : Math.max(1, Math.ceil(f.daysReserve));
-    const x = (d) => Math.min(100, Math.max(0, (d / span) * 100));
-    const normalW = f.unlimitedNormal ? 100 : x(f.daysNormal);
-    const marks = f.unpaid.map((c) => ({ c, d: E.dn(c.due) - E.dn(f.today) })).filter((m) => m.d >= 0 && m.d <= span)
-      .map((m) => `<i class="mk" style="left:calc(22px + (100% - 22px) * ${x(m.d) / 100})" title="${esc(m.c.name)}: ${mc(m.c.amount)}, ${fdate(m.c.due)}"></i>`).join('');
-    return `<div class="strip" role="img" aria-label="Runway: ${Math.floor(f.daysNormal)} days of spendable money">
-      <span class="thr"></span>
-      <span class="res" style="left:calc(22px + (100% - 22px) * ${normalW / 100})"></span>
-      <span class="fuel" style="width:calc((100% - 22px) * ${normalW / 100})"></span>
+  // The whole trip on one bar: days used so far (hatched), today (white line), days left, reserve, bookings due.
+  function runwayHtml(f) {
+    const tr = f.trip, unl = f.unlimitedNormal, left = unl ? 120 : f.daysNormal;
+    const elapsed = tr ? Math.max(0, E.dn(f.today) - E.dn(tr.start)) : 0;
+    const resDays = f.unlimitedReserve ? 0 : Math.max(0, f.daysReserve - f.daysNormal);
+    const total = Math.max(1, elapsed + left + resDays), x = (d) => (d / total) * 100;
+    const at = (pct) => `calc(22px + (100% - 22px) * ${pct / 100})`;
+    const marks = f.unpaid.map((c) => ({ c, d: E.dn(c.due) - E.dn(f.today) })).filter((m) => m.d >= 0 && m.d <= left + resDays)
+      .map((m) => `<i class="mk" style="left:${at(x(elapsed + m.d))}" title="${esc(m.c.name)}: ${mc(m.c.amount)}, ${fdate(m.c.due)}"></i>`).join('');
+    const todayPct = x(elapsed), showToday = elapsed > 0 && todayPct > 30 && todayPct < 72;
+    return `<div class="strip" role="img" aria-label="Trip runway: ${elapsed} days used, ${Math.floor(f.daysNormal)} days of spendable money left">
+      <span class="thr"></span>${elapsed ? `<span class="past" style="left:22px;width:calc((100% - 22px) * ${todayPct / 100})"></span>` : ''}
+      <span class="fuel" style="left:${at(todayPct)};width:calc((100% - 22px) * ${x(left) / 100})"></span>
+      ${resDays ? `<span class="res" style="left:${at(x(elapsed + left))}"></span>` : ''}${elapsed ? `<span class="tod" style="left:${at(todayPct)}"></span>` : ''}
       <span class="cl"></span>${marks}</div>
-      <div class="legend"><span><i style="background:rgba(43,181,186,.5)"></i>Spendable money</span><span><i style="background:repeating-linear-gradient(135deg,#e5a912 0 4px,#6b5612 4px 8px)"></i>Protected reserve</span><span><i style="background:transparent;border-left:3px solid #e5a912;border-radius:0;width:6px"></i>Booking due</span></div>`;
+      <div class="dts"><span>${tr ? 'Start ' + fshort(tr.start) : ''}</span>${showToday ? `<span class="tl" style="left:${at(todayPct)}">Today</span>` : ''}<span>${unl ? '2+ years' : fshort(f.runOut, true)}</span></div>`;
   }
 
   // A closed row that opens on tap. Open/closed state is remembered while the app is open.
@@ -148,10 +153,11 @@
     const bed = f.accAvg.nights ? f.accAvg.perNight : r.rates.accommodation;
     const perDay = d.food + bed + d.local + d.activities + d.other + d.discretionary;
     const row = (label, v, small) => `<tr><td>${label}${small ? `<small>${small}</small>` : ''}</td><td>${mc(v)}</td></tr>`;
+    const tr = f.trip, sy = tr ? E.stayFor(S, f.today, tr.id) : null;
+    const place = sy ? [sy.city, sy.country].filter(Boolean).join(', ') : tr ? tr.name : '';
+    const dayN = tr && f.today >= tr.start ? 'day ' + (E.dn(f.today) - E.dn(tr.start) + 1) + ' of trip' : tr ? 'starts ' + fdate(tr.start) : '';
     return `<section class="hero ${noData ? 'is-empty' : ''}">
-      <p class="hero-k">You can keep travelling for</p>
-      <div class="hero-n"><b>${noData ? 'No data' : days}</b><span>${noData ? '' : f.unlimitedNormal ? 'years' : f.daysNormal >= 1.5 || f.daysNormal < 1 ? 'days' : 'day'}</span></div>
-      <p class="hero-s">${noData ? 'Add an expense or a destination price to see your runway.' : f.unlimitedNormal ? 'Your spendable money lasts longer than two years at this rate.' : f.daysNormal < 1 ? `Spendable money is gone ${f.runOut === f.today ? 'today' : 'on ' + fdateY(f.runOut)}.` : `Spendable money runs out around <b>${fdateY(f.runOut)}</b>.`}</p>
+      ${noData ? `<p class="hero-k">You can keep travelling for</p><div class="hero-n"><b>No data</b></div><p class="hero-s">Add an expense or a destination price to see your runway.</p>` : `<div class="rowtop"><div class="hero-n"><b>${days}</b><span>${f.unlimitedNormal ? 'years' : f.daysNormal >= 1.5 || f.daysNormal < 1 ? 'days' : 'day'}</span></div><div class="side"><b>${esc(place)}</b>${dayN}</div></div>${runwayHtml(f)}`}
     </section>
     <section class="folds">
       ${fold('money', 'Where your money stands', mc(f.spendable) + ' spendable', `<table class="ledger">
@@ -159,12 +165,11 @@
         <tr class="minus"><td>Days not recorded yet<small>estimate</small></td><td>${f.provisional ? '−' + mc(f.provisional) : mc(0)}</td></tr>
         <tr class="minus"><td>Bookings still to pay</td><td>${f.commitments ? '−' + mc(f.commitments) : mc(0)}</td></tr>
         <tr class="minus"><td>Protected reserve</td><td>${f.reserve ? '−' + mc(f.reserve) : mc(0)}</td></tr>
-        <tr class="sum"><td>Spendable</td><td>${mc(f.spendable)}</td></tr></table>`)}
+        <tr class="sum"><td>Spendable</td><td>${mc(f.spendable)}</td></tr></table>${f.reserve > 0 && !noData ? `<p class="muted" style="margin:8px 0 0"><small>${f.unlimitedReserve ? 'With the reserve you could go beyond two years.' : `The ${mc(f.reserve)} reserve would add ${Math.max(0, Math.floor(f.daysReserve) - Math.floor(f.daysNormal))} days, until ${fdateY(f.runOutReserve)}. Emergency only.`}</small></p>` : ''}`)}
       ${fold('day', 'What a normal day costs' + (r.country ? ' in ' + esc(r.country) : ''), mc(perDay) + ' a day', `<table class="ledger">
         ${row('Food', d.food)}${row('Accommodation', bed, f.accAvg.nights ? 'average of ' + plural(f.accAvg.nights, 'booked night', 'booked nights') : 'estimate')}${row('Local transport', d.local)}${row('Activities and tours', d.activities)}${row('Other', d.other)}${row('Souvenirs and extras', d.discretionary, mc(f.disc) + ' a week')}
         <tr class="sum"><td>Per day</td><td>${mc(perDay)}</td></tr></table>
         <details class="how"><summary>How is this worked out?</summary><p class="muted"><small>${srcText(r)} The days-left number counts each booking once, on its due date, so booked nights are not counted again as a daily cost. <button class="link" data-act="tab" data-tab="sim">Try changes</button></small></p></details>`)}
-      ${noData ? '' : fold('chart', 'Runway chart', f.reserve > 0 ? 'with reserve ' + (f.unlimitedReserve ? '2+ years' : plural(Math.floor(f.daysReserve), 'day', 'days')) : 'show', stripHtml(f) + (f.reserve <= 0 ? '' : `<p class="muted" style="margin:8px 0 4px"><small>${f.unlimitedReserve ? 'With the reserve you could go beyond two years.' : `Using the ${mc(f.reserve)} reserve adds ${Math.max(0, Math.floor(f.daysReserve) - Math.floor(f.daysNormal))} days, until ${fdateY(f.runOutReserve)}. Only do that in an emergency.`}</small></p>`))}
       ${alerts.length ? fold('notes', 'To review', `<i class="cnt">${alerts.length}</i>`, `<div class="alerts">${alerts.map((a) => `<div class="alert ${a.tone}"><span>${a.text}</span><button class="btn alt sm" data-act="tab" data-tab="${a.tab}">${a.label}</button></div>`).join('')}</div>`) : ''}
     </section>`;
   }

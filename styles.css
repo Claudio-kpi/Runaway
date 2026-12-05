@@ -236,3 +236,13 @@ body.sheet-open { overflow: hidden; }
 .srow2 > input[type="checkbox"] { flex: none; width: 24px; height: 24px; min-height: 24px; }
 .srow2.check > span { font-weight: 400; }
 .srow2[hidden], .srow[hidden], .catlist[hidden] { display: none !important; }
+
+/* Dashboard top: whole-trip runway */
+.hero .rowtop { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
+.hero .side { text-align: right; font-size: .9rem; color: #d9e2e7; line-height: 1.35; padding-bottom: 6px; min-width: 0; }
+.hero .side b { display: block; color: #fff; font-size: 1rem; overflow-wrap: anywhere; }
+.hero .strip { height: 44px; margin: 14px 0 6px; }
+.strip .past { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(255, 255, 255, .10) 0 6px, transparent 6px 12px); }
+.strip .tod { position: absolute; top: 0; bottom: 0; border-left: 2px solid #fff; }
+.dts { position: relative; display: flex; justify-content: space-between; font-size: .8rem; color: #aebcc5; min-height: 1.2em; }
+.dts .tl { position: absolute; transform: translateX(-50%); color: #fff; }
