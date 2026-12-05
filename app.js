@@ -376,6 +376,9 @@
         <div class="row"><label>Price<input name="price" inputmode="decimal" required></label>
           <label>Currency<select name="cur">${curOpts(def)}</select></label>
           <label>Status<select name="status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>
+        <div class="row" data-dep><label>Paid already (deposit)<input name="deposit" inputmode="decimal" placeholder="0"></label>
+          <label data-depacc hidden>Deposit paid from<select name="dacc">${accOpts(UI.expAcc)}</select></label>
+          <label data-depacc hidden>Deposit paid on<input type="date" name="dpaid" value="${today()}"></label></div>
         <div class="row" data-paid hidden><label>Paid from<select name="acc">${accOpts(UI.expAcc)}</select></label>
           <label>Amount taken from account<input name="charged" inputmode="decimal" placeholder="same as price"></label>
           <label>Paid on<input type="date" name="paidOn" value="${today()}"></label></div>
@@ -383,10 +386,11 @@
   }
   function bookingRow(b) {
     const nights = b.category === 'accommodation' && b.checkIn && b.checkOut ? E.nightsOf(b.checkIn, b.checkOut) : 0;
-    const per = nights ? ` · ${mc(E.toMain(S, b.total, b.currency) / nights)} a night` : '';
+    const full = b.fullPrice || b.total;
+    const per = nights ? ` · ${mc(E.toMain(S, full, b.currency) / nights)} a night` : '';
     const when = nights ? `${b.city ? esc(b.city) + ' · ' : ''}${fdate(b.checkIn)} to ${fdate(b.checkOut)} · ${plural(nights, 'night', 'nights')}${per}${b.split ? ` · your share of ${b.split}` : ''}` : fdate(b.date);
-    return `<li><div><b>${esc(b.name)}</b> <span class="badge ${b.status}">${STATUS[b.status]}</span></div><div class="amt">${money(b.total, b.currency)}</div>
-      <div class="sub"><small class="muted">${when}${b.currency !== S.settings.mainCurrency ? ' · ≈ ' + mc(E.toMain(S, b.total, b.currency)) : ''}</small>
+    return `<li><div><b>${esc(b.name)}</b> <span class="badge ${b.status}">${STATUS[b.status]}</span></div><div class="amt">${money(b.deposit && b.status === 'paid' ? b.fullPrice : b.total, b.currency)}</div>
+      <div class="sub"><small class="muted">${b.deposit && b.status !== 'paid' ? `Deposit ${money(b.deposit, b.currency)} paid of ${money(b.fullPrice, b.currency)}, rest still due · ` : ''}${when}${b.currency !== S.settings.mainCurrency ? ' · ≈ ' + mc(E.toMain(S, b.total, b.currency)) : ''}</small>
       <span>${b.status !== 'paid' ? `<button class="link" data-act="pay-booking" data-id="${b.id}">Mark paid</button> ` : ''}<button class="link danger" data-act="del-booking" data-id="${b.id}">Delete</button></span></div>
       ${UI.paying === b.id ? `<form class="form" data-form="pay" data-id="${b.id}" style="grid-column:1/-1;margin-top:8px"><div class="row"><label>Paid from<select name="acc">${accOpts(UI.expAcc)}</select></label>
         <label>Amount taken from account<input name="charged" inputmode="decimal" placeholder="${b.total}"></label><label>Paid on<input type="date" name="paidOn" value="${today()}"></label></div>
@@ -446,7 +450,7 @@
         <div class="actions"><button class="btn" type="submit">Save settings</button></div></form>`)}
       ${fold('set-rates', 'Exchange rates', st.ratesConfirmed ? 'confirmed' : 'check them', `<p class="muted" style="margin-bottom:8px"><small>Value in ${st.mainCurrency}. ${st.ratesConfirmed ? 'You have confirmed these rates.' : 'These are starter values, not live rates. Check them against your bank or Alipay, then save.'} Past expenses keep the rate they were saved at.</small></p>
       <form data-form="rates"><div class="rate-grid">${currencies().filter((c) => c !== st.mainCurrency).map((c) => `<label>1 ${c} = <small>${st.mainCurrency}</small><input name="rate_${c}" inputmode="decimal" value="${fmtRate(c)}"></label>`).join('')}</div>
-        <div class="actions" style="margin-top:12px"><button class="btn" type="submit">Save rates</button></div></form>
+        <div class="actions" style="margin-top:12px"><button class="btn" type="submit">Save rates</button><button class="btn alt" type="button" data-act="fetch-rates">Update rates online</button></div>${st.ratesUpdated ? `<p class="muted" style="margin-top:8px"><small>Last updated online on ${fdateY(st.ratesUpdated)}.</small></p>` : ''}</form>
       <form class="form" data-form="addrate" style="margin-top:12px"><div class="row"><label>Add a currency (3-letter code)<input name="code" maxlength="3" placeholder="THB" autocapitalize="characters" required></label><label>1 unit = how many ${st.mainCurrency}<input name="rate" inputmode="decimal" placeholder="0.045" required></label></div><div class="actions"><button class="btn alt" type="submit">Add currency</button></div></form>`)}
       ${fold('set-prices', 'Destination prices', plural(prices.length, 'country', 'countries'), `<p class="muted" style="margin:0 0 8px"><small>Per day in ${st.mainCurrency} (bed is per night), used until you have your own data. Starter numbers from public traveller averages (Budget Your Trip, Trip.com and similar); bed and activities are partly my estimates. Edit them, or add a country.</small></p>
       <form data-form="prices"><div class="table-wrap"><table class="grid"><tr><th>Country</th><th>Food</th><th>Bed</th><th>Local</th><th>Activities</th><th>Other</th></tr>
@@ -487,6 +491,8 @@
       const acc = bf.cat.value === 'accommodation';
       $$('[data-acc]', bf).forEach((el) => (el.hidden = !acc)); $$('[data-nonacc]', bf).forEach((el) => (el.hidden = acc));
       $('[data-paid]', bf).hidden = bf.status.value !== 'paid';
+      $('[data-dep]', bf).hidden = bf.status.value === 'paid';
+      $$('[data-depacc]', bf).forEach((el) => (el.hidden = bf.status.value === 'paid' || !(num(bf.deposit.value) > 0)));
       $$('[data-newcity]', bf).forEach((el) => (el.hidden = !acc || bf.citySel.value !== 'new'));
       $('[data-people]', bf).hidden = !acc || !bf.split.checked;
     }
@@ -595,7 +601,14 @@
         newStay = await ensureStay(trip(), city, country, b.checkIn, b.checkOut);
       } else b.date = fd.get('date');
       b.total = price;
+      const dep = status === 'paid' ? 0 : (num(fd.get('deposit')) || 0);
+      if (dep > 0) {
+        if (!(dep < price)) return toast('The deposit must be less than the price. Use "Paid" if it is all paid.');
+        if (!S.accounts.length) return toast('Add an account to pay the deposit from.');
+        b.fullPrice = price; b.deposit = dep; b.total = price - dep;
+      }
       await save('bookings', b);
+      if (dep > 0) await payDeposit(b, fd.get('dacc'), dep, fd.get('dpaid'));
       if (status === 'paid') { if (!S.accounts.length) return toast('Add an account to pay from.'); await payBooking(b, fd.get('acc'), num(fd.get('charged')), fd.get('paidOn')); }
       UI.fold.addbook = false; toast(newStay ? `Booking added. I also added a ${newStay.city || newStay.country} stay for those dates.` : 'Booking added.'); render();
     },
@@ -643,6 +656,13 @@
     if (S.stays.some((s) => s.tripId === tr.id && low(s.city) === low(city) && low(s.country) === low(country) && s.start <= to && (!s.end || s.end >= from))) return null;
     const st = { id: uid(), tripId: tr.id, country, city, start: from, end: to };
     await save('stays', st); return st;
+  }
+  async function payDeposit(b, accountId, dep, paidOn) {
+    const acc = S.accounts.find((a) => a.id === accountId) || S.accounts[0];
+    const o = { date: paidOn || today(), category: b.category, amount: E.fromMain(S, E.toMain(S, dep, b.currency), acc.currency), accountId: acc.id, note: b.name + ' (deposit)', bookingId: b.id, deposit: true };
+    if (b.category === 'accommodation') { o.from = b.checkIn; o.to = b.checkOut; }
+    const e = await addExpenseRecord(o);
+    UI.expAcc = acc.id; await save('bookings', Object.assign(b, { depositExpenseId: e.id }));
   }
   async function payBooking(b, accountId, charged, paidOn) {
     const acc = S.accounts.find((a) => a.id === accountId) || S.accounts[0];
@@ -708,7 +728,8 @@
     if (a === 'del-move') { await remove(el.dataset.store, id); return render(); }
     if (a === 'del-exp') {
       const e = S.expenses.find((x) => x.id === id); if (!await ask('Delete this expense? The money goes back to the account.')) return;
-      if (e && e.bookingId) { const b = S.bookings.find((x) => x.id === e.bookingId); if (b) { b.status = 'booked'; delete b.expenseId; await save('bookings', b); } }
+      if (e && e.deposit) { const b = S.bookings.find((x) => x.id === e.bookingId); if (b) { b.total = b.fullPrice || b.total; delete b.deposit; delete b.fullPrice; delete b.depositExpenseId; await save('bookings', b); } }
+      else if (e && e.bookingId) { const b = S.bookings.find((x) => x.id === e.bookingId); if (b) { b.status = 'booked'; delete b.expenseId; await save('bookings', b); } }
       await remove('expenses', id); UI.sheet = false; UI.editing = null; renderSheet(); return render();
     }
     if (a === 'accept-day') return reviewDay(el.dataset.date, true);
@@ -716,8 +737,9 @@
     if (a === 'add-for-day') { UI.expDate = el.dataset.date; UI.editing = null; UI.sheet = true; return renderSheet(); }
     if (a === 'pay-booking') { UI.paying = UI.paying === id ? null : id; return render(); }
     if (a === 'del-booking') {
-      const b = S.bookings.find((x) => x.id === id); if (!await ask('Delete this booking?' + (b && b.expenseId ? ' Its payment is deleted too and the money returns to the account.' : ''))) return;
-      if (b && b.expenseId) await remove('expenses', b.expenseId); await remove('bookings', id); return render();
+      const b = S.bookings.find((x) => x.id === id); if (!await ask('Delete this booking?' + (b && (b.expenseId || b.depositExpenseId) ? ' Its payments are deleted too and the money returns to the account.' : ''))) return;
+      if (b && b.expenseId) await remove('expenses', b.expenseId);
+      if (b && b.depositExpenseId) await remove('expenses', b.depositExpenseId); await remove('bookings', id); return render();
     }
     if (a === 'sim-reset') { UI.sim = null; return render(); }
     if (a === 'sim-preset') {
@@ -726,6 +748,17 @@
       return render();
     }
     if (a === 'export') return download(`travel-runway-backup-${today()}.json`, JSON.stringify({ app: 'travel-runway', v: 1, exported: new Date().toISOString(), state: S }), 'application/json');
+    if (a === 'fetch-rates') {
+      el.disabled = true; const label = el.textContent; el.textContent = 'Updating…';
+      const get = async (url, ms) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { signal: c.signal, cache: 'no-store' }); if (!r.ok) throw 0; return await r.json(); } finally { clearTimeout(t); } };
+      let rates = null;
+      try { const j = await get('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json', 9000); if (j && j.usd) { rates = {}; Object.keys(j.usd).forEach((k) => (rates[k.toUpperCase()] = j.usd[k])); } } catch (x) { rates = null; }
+      if (!rates) { try { const j = await get('https://open.er-api.com/v6/latest/USD', 9000); if (j && j.rates) rates = j.rates; } catch (x) { rates = null; } }
+      el.disabled = false; el.textContent = label;
+      if (!rates) return toast('Could not reach a rate service from here. Your saved rates are unchanged. Try again with a better connection.');
+      let n = 0; Object.keys(S.settings.rates).forEach((c) => { if (c !== 'USD' && rates[c] > 0) { S.settings.rates[c] = rates[c]; n++; } });
+      S.settings.ratesConfirmed = true; S.settings.ratesUpdated = today(); await saveSettings(); toast(`Updated ${n} rates. Past expenses keep their old rate.`); return render();
+    }
     if (a === 'persist') { const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false; return toast(ok ? 'Done. The browser will try to keep your data.' : 'Not granted. Install the app to your Home Screen and export backups regularly.'); }
     if (a === 'reset') { if (await ask('Erase all trips, accounts and expenses on this device? Export a backup first if unsure.') && await ask('Really erase everything?')) { S = E.emptyState(); await DB.replaceAll(S); UI.sim = null; render(); toast('Everything erased.'); } }
   });
@@ -762,6 +795,7 @@
   document.addEventListener('input', (ev) => {
     const t = ev.target, f = t.form;
     if (t.dataset.sim) { UI.sim[t.dataset.sim] = num(t.value) || 0; $('#simOut').innerHTML = simResult(UI.f); return; }
+    if (f && f.id === 'bookForm' && t.name === 'deposit') syncForms();
     if (f && f.dataset.form === 'transfer') { if (t.name === 'in') t.dataset.touched = '1'; if (t.name === 'out') transferHint(f); }
     if (f && f.dataset.form === 'reconcile' && t.name.startsWith('r_')) {
       const id = t.name.slice(2), v = num(t.value), el = $(`[data-diff="${id}"]`, f);
@@ -770,7 +804,9 @@
   });
 
   // ---------- start ----------
+  const APP_VERSION = 'v0.10';
   async function init() {
+    const vEl = document.getElementById('ver'); if (vEl) vEl.textContent = APP_VERSION;
     let warned = 0;
     DB.onError = () => { if (Date.now() - warned > 15000) { warned = Date.now(); toast('Could not save to this device. What you see is not stored yet. Close other tabs, reopen the app, and export a backup.'); } };
     await DB.open();

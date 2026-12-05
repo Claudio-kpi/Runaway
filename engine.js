@@ -168,7 +168,7 @@
       if (b.status === 'planned' && !includePlanned) continue;
       const e = b.status === 'paid' && b.expenseId ? byExp[b.expenseId] : null;
       const tripId = tripOf(b.checkIn, b.tripId);
-      out.push(Object.assign({ id: b.id, name: b.name, from: b.checkIn, to: b.checkOut, nights: nightsOf(b.checkIn, b.checkOut), main: e ? mainOf(S, e) : toMain(S, b.total, b.currency), status: b.status, tripId }, place(b.checkIn, tripId, b.city, b.country)));
+      out.push(Object.assign({ id: b.id, name: b.name, from: b.checkIn, to: b.checkOut, nights: nightsOf(b.checkIn, b.checkOut), main: (e ? mainOf(S, e) : toMain(S, b.total, b.currency)) + (b.depositExpenseId && byExp[b.depositExpenseId] ? mainOf(S, byExp[b.depositExpenseId]) : 0), status: b.status, tripId }, place(b.checkIn, tripId, b.city, b.country)));
     }
     for (const e of S.expenses) {
       if (e.category !== 'accommodation' || e.bookingId) continue;
