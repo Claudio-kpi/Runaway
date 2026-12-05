@@ -3,7 +3,7 @@
   'use strict';
   const E = window.Engine;
   let S = E.emptyState();
-  const UI = { tripMenu: false, editTrip: false, fold: {}, cityList: [], tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
+  const UI = { sheet: false, tripMenu: false, editTrip: false, fold: {}, cityList: [], tab: 'dash', statsBy: 'country', editing: null, expCat: 'food', expAcc: null, paying: null, showTrip: false, sim: null, stayFor: null };
 
   // ---------- helpers ----------
   const $ = (s, r = document) => r.querySelector(s);
@@ -255,39 +255,77 @@
   const accCur = (id) => (S.accounts.find((a) => a.id === id) || {}).currency || S.settings.mainCurrency;
 
   // ---------- Expenses ----------
+  const EXP_ICON = {
+    food: '<path d="M7 3v7M4.5 3v4.5a2.5 2.5 0 0 0 5 0V3M7 10v11M17 3c-2.2 1.8-3 4-3 6.5 0 2 1 3 3 3V21"/>',
+    accommodation: '<path d="M3 19V7M3 15h18v4M21 15v-3a3 3 0 0 0-3-3h-7v6M7 12.5h.01"/>',
+    local: '<rect x="4" y="4" width="16" height="13" rx="2.5"/><path d="M4 11h16M8 21v-4M16 21v-4M8 14h.01M16 14h.01"/>',
+    activities: '<path d="M12 3l2.6 5.6 6 .7-4.4 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.4 9.3l6-.7z"/>',
+    intl: '<path d="M21 3L3 10.5l7 2.5 2.5 7z"/>',
+    occasional: '<path d="M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0"/>',
+    other: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>'
+  };
+  const eicon = (c) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${EXP_ICON[c]}</svg>`;
   function viewExp(f) {
     if (!S.accounts.length) return '<section><div class="empty"><b>Add an account first</b><span class="muted">Each expense is paid from an account.</span><div><button class="btn" data-act="tab" data-tab="acc">Add account</button></div></div></section>';
+    const tr = f.trip;
+    const list = S.expenses.filter((e) => !tr || e.tripId === tr.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const total = list.reduce((s, e) => s + E.mainOf(S, e), 0);
+    const days = tr && today() > tr.start ? E.nightsOf(tr.start, today()) + 1 : 1;
+    const todayTotal = list.filter((e) => e.date === today()).reduce((s, e) => s + E.mainOf(S, e), 0);
+    const groups = []; list.slice(0, 200).forEach((e) => { let g = groups[groups.length - 1]; if (!g || g.d !== e.date) groups.push((g = { d: e.date, items: [], sum: 0 })); g.items.push(e); g.sum += E.mainOf(S, e); });
+    const row = (e) => {
+      const own = e.paidCur && !e.split, cur = own ? e.paidCur : e.currency, amt = own ? e.paidAmount : e.amount;   // a shared room shows your share
+      const nights = e.category === 'accommodation' ? E.nightsOf(e.from || e.date, e.to || E.addDays(e.from || e.date, 1)) : 0;
+      const bits = [e.note ? E.CAT_LABEL[e.category].split(' (')[0] : '', accName(e.accountId), nights > 1 ? plural(nights, 'night', 'nights') : '', e.split ? 'your share of ' + e.split : '', e.fromEstimate ? 'estimate' : '', e.essential ? 'essential' : '', e.oneOff ? 'one-off' : ''].filter(Boolean);
+      return `<li class="erow" data-act="open-exp" data-id="${e.id}" tabindex="0"><span class="eic" ${catColor(e.category)}>${eicon(e.category)}</span>
+        <div class="et"><b>${esc(e.note || E.CAT_LABEL[e.category].split(' (')[0])}</b><small class="muted">${esc(bits.join(' · '))}</small></div>
+        <div class="ea"><b>${money(amt, cur)}</b>${cur !== S.settings.mainCurrency ? `<small class="muted">≈ ${mc(E.mainOf(S, e))}</small>` : ''}</div></li>`;
+    };
+    return `<section class="exp-head"><p class="k">Spent${tr ? ' on ' + esc(tr.name) : ''}</p><div class="big">${mc(total)}</div>
+      <p class="s">${list.length ? mc(total / days) + ' a day' : 'Nothing logged yet'}${todayTotal ? ' · today ' + mc(todayTotal) : ''}</p></section>
+    ${reviewHtml(f)}
+    <section>${groups.length ? groups.map((g) => `<div class="day-h"><span>${fdateY(g.d)}</span><b>${mc(g.sum)}</b></div><ul class="elist">${g.items.map(row).join('')}</ul>`).join('') : '<div class="empty"><b>No expenses yet</b><span class="muted">Tap "Add expense", type the amount and pick what it was.</span></div>'}</section>
+    <button class="fab" data-act="add-exp" type="button"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Add expense</button>`;
+  }
+  // The add / edit sheet. It lives outside #main so re-drawing the page never wipes what you are typing.
+  function sheetHtml() {
     const ed = UI.editing ? S.expenses.find((e) => e.id === UI.editing) : null;
     if (ed) UI.expCat = ed.category;
     const accSel = ed ? ed.accountId : UI.expAcc && S.accounts.some((a) => a.id === UI.expAcc) ? UI.expAcc : S.accounts[0].id;
     const nights = ed && ed.category === 'accommodation' ? E.nightsOf(ed.from || ed.date, ed.to || E.addDays(ed.from || ed.date, 1)) : 1;
-    const recent = S.expenses.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 40);
-    const groups = []; recent.forEach((e) => { let g = groups[groups.length - 1]; if (!g || g.d !== e.date) groups.push((g = { d: e.date, items: [] })); g.items.push(e); });
-    return `<section><div class="head"><h2>${ed ? 'Edit expense' : 'Add an expense'}</h2>${ed ? '<button class="link" data-act="cancel-edit">Cancel</button>' : ''}</div>
-      <form class="form" data-form="expense" id="expForm">
-        <div class="chips" role="group" aria-label="Category">${E.ALL_CATS.map((c) => `<button type="button" class="chip" data-act="set-cat" data-cat="${c}" ${catColor(c)} aria-pressed="${UI.expCat === c}"><i></i>${E.CAT_LABEL[c]}</button>`).join('')}</div>
-        <div class="row"><label>Amount<input name="amount" inputmode="decimal" required placeholder="0" value="${ed ? (ed.paidAmount != null ? ed.paidAmount : ed.amount) : ''}" autocomplete="off"></label>
-          <label>Currency<select name="cur">${curOpts(ed ? ed.paidCur || ed.currency : accCur(accSel))}</select></label>
-          <label>Paid with<select name="acc">${accOpts(accSel)}</select></label></div>
-        <div class="row"><label data-xcur hidden>Amount your account was charged <small>(optional)</small><input name="charged" inputmode="decimal" placeholder="the app converts it" value="${ed && ed.charged ? ed.charged : ''}"></label></div>
-        <div class="row">
-          <label data-cats="accommodation" hidden>Nights<input name="nights" inputmode="numeric" value="${nights}"></label>
-          <label class="check" data-cats="accommodation" hidden><input type="checkbox" name="split" ${ed && ed.split ? 'checked' : ''}> Shared room: count only my share</label>
-          <label data-cats="accommodation" data-people hidden>People sharing<input name="people" inputmode="numeric" value="${ed && ed.split ? ed.split : 2}"></label>
-          <label data-cats="occasional" hidden>Type<select name="kind"><option value="discretionary" ${ed && !ed.essential ? 'selected' : ''}>Nice to have (souvenirs, clothes)</option><option value="essential" ${ed && ed.essential ? 'selected' : ''}>Essential (broken shoes, lost charger)</option></select></label>
-          <label class="check" data-cats="other" hidden><input type="checkbox" name="oneOff" ${ed && ed.oneOff ? 'checked' : ''}> One-off, like a SIM or insurance. Keep it out of my daily average.</label>
-          </div>
-        <details class="more" ${ed || UI.expDate ? 'open' : ''}><summary>More options</summary><div class="row"><label>Date<input type="date" name="date" value="${ed ? ed.date : UI.expDate || today()}"></label>
-          <label>Note (optional)<input name="note" autocomplete="off" value="${esc(ed ? ed.note : '')}"></label></div></details>
-        <small class="muted" data-cats="intl" hidden>International transport lowers your money but never changes your local transport average.</small>
-        <small class="muted" data-cats="occasional" hidden>Occasional purchases lower your money but do not raise your daily average.</small>
-        <div class="actions"><button class="btn" type="submit">${ed ? 'Save changes' : 'Add expense'}</button></div></form></section>
-    ${reviewHtml(f)}
-    <section><div class="head"><h2>Recent expenses</h2></div>
-      ${groups.length ? groups.map((g) => `<div class="day-h">${fdateY(g.d)}</div><ul class="list">${g.items.map((e) => `<li><div><span class="dot" ${catColor(e.category)}></span> <b>${E.CAT_LABEL[e.category]}</b>${e.note ? ' <small class="muted">' + esc(e.note) + '</small>' : ''}${e.fromEstimate ? ' <span class="badge planned">estimate</span>' : ''}${e.essential ? ' <span class="badge">essential</span>' : ''}${e.oneOff ? ' <span class="badge">one-off</span>' : ''}</div><div class="amt">${money(e.amount, e.currency)}</div>
-        <div class="sub"><small class="muted">${esc(accName(e.accountId))}${e.paidCur && e.paidCur !== e.currency ? ' · paid ' + money(e.paidAmount, e.paidCur) : ''}${e.split ? ' · your share of ' + e.split : ''}${e.currency !== S.settings.mainCurrency ? ' · ≈ ' + mc(E.mainOf(S, e)) : ''}${e.category === 'accommodation' ? ' · ' + plural(E.nightsOf(e.from || e.date, e.to || E.addDays(e.from || e.date, 1)), 'night', 'nights') : ''}</small><span><button class="link" data-act="edit-exp" data-id="${e.id}">Edit</button> <button class="link danger" data-act="del-exp" data-id="${e.id}">Delete</button></span></div></li>`).join('')}</ul>`).join('') : '<div class="empty"><b>No expenses yet</b><span class="muted">Pick a category, type the amount, choose the account. That is it.</span></div>'}
-    </section>`;
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="${ed ? 'Edit expense' : 'Add expense'}">
+      <div class="sheet-h"><button type="button" class="link" data-act="close-sheet">Close</button><b>${ed ? 'Edit expense' : 'Add expense'}</b><span></span></div>
+      <form data-form="expense" id="expForm" class="sheet-f">
+        <div class="sheet-body">
+          <div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(ed ? ed.paidCur || ed.currency : accCur(accSel))}</select>
+            <input name="amount" class="bigin" inputmode="decimal" required placeholder="0" autocomplete="off" aria-label="Amount" value="${ed ? (ed.paidAmount != null ? ed.paidAmount : ed.amount) : ''}"></div>
+          <button type="button" class="srow" data-act="toggle-cats"><span class="eic" id="itemIc" ${catColor(UI.expCat)}>${eicon(UI.expCat)}</span><span class="lbl"><small>Item</small><b id="itemLabel">${E.CAT_LABEL[UI.expCat]}</b></span><i aria-hidden="true">›</i></button>
+          <div class="catlist" id="catList" hidden>${E.ALL_CATS.map((c) => `<button type="button" class="crow" data-act="set-cat" data-cat="${c}"><span class="eic" ${catColor(c)}>${eicon(c)}</span>${E.CAT_LABEL[c]}</button>`).join('')}</div>
+          <label class="srow2">Paid with<select name="acc">${accOpts(accSel)}</select></label>
+          <label class="srow2" data-xcur hidden>Charged to account <small>(optional)</small><input name="charged" inputmode="decimal" placeholder="app converts" value="${ed && ed.charged ? ed.charged : ''}"></label>
+          <label class="srow2" data-cats="accommodation" hidden>Nights<input name="nights" inputmode="numeric" value="${nights}"></label>
+          <label class="srow2 check" data-cats="accommodation" hidden><span>Shared room: count only my share</span><input type="checkbox" name="split" ${ed && ed.split ? 'checked' : ''}></label>
+          <label class="srow2" data-cats="accommodation" data-people hidden>People sharing<input name="people" inputmode="numeric" value="${ed && ed.split ? ed.split : 2}"></label>
+          <label class="srow2" data-cats="occasional" hidden>Type<select name="kind"><option value="discretionary" ${ed && !ed.essential ? 'selected' : ''}>Nice to have</option><option value="essential" ${ed && ed.essential ? 'selected' : ''}>Essential</option></select></label>
+          <label class="srow2 check" data-cats="other" hidden><span>One-off (SIM, insurance): keep out of my daily average</span><input type="checkbox" name="oneOff" ${ed && ed.oneOff ? 'checked' : ''}></label>
+          <label class="srow2">Date<input type="date" name="date" value="${ed ? ed.date : UI.expDate || today()}"></label>
+          <label class="srow2">Note<input name="note" autocomplete="off" placeholder="Optional" value="${esc(ed ? ed.note : '')}"></label>
+        </div>
+        <div class="sheet-foot">${ed ? `<button type="button" class="btn warn" data-act="del-exp" data-id="${ed.id}">Delete</button>` : ''}<button class="btn" type="submit">${ed ? 'Save' : 'Add expense'}</button></div>
+      </form></div>`;
   }
+  function fitSheet() {
+    const sh = $('#sheetWrap .sheet'), vv = window.visualViewport; if (!sh || !vv) return;
+    sh.style.top = vv.offsetTop + 16 + 'px'; sh.style.height = Math.max(300, vv.height - 24) + 'px';   // stays above the keyboard
+  }
+  function renderSheet() {
+    const w = $('#sheetWrap'); if (!w) return;
+    w.hidden = !UI.sheet; document.body.classList.toggle('sheet-open', !!UI.sheet);
+    if (!UI.sheet) { w.innerHTML = ''; return; }
+    w.innerHTML = sheetHtml(); syncForms(); fitSheet();
+    const inp = $('#expForm [name=amount]'); if (inp) inp.focus();
+  }
+  if (window.visualViewport) { visualViewport.addEventListener('resize', fitSheet); visualViewport.addEventListener('scroll', fitSheet); }
   function reviewHtml(f) {
     const tr = f.trip; if (!tr) return '';
     const rows = E.buildDays(S, today()).filter((r) => r.tripId === tr.id && r.prov).slice(-21).reverse();
@@ -448,7 +486,7 @@
       $('[data-people]', bf).hidden = !acc || !bf.split.checked;
     }
   }
-  function go(tab) { UI.tab = tab; UI.editing = null; render(); window.scrollTo(0, 0); }
+  function go(tab) { UI.tab = tab; UI.editing = null; UI.sheet = false; render(); renderSheet(); window.scrollTo(0, 0); }
 
   // ---------- actions ----------
   async function addExpenseRecord(o) {
@@ -534,9 +572,8 @@
       if (cat === 'other') e.oneOff = fd.get('oneOff') === 'on';
       await save('expenses', e);
       const dropped = E.DAY_CATS.includes(cat) ? await dropEstimates(date, cat, e.id) : 0;
-      const wasEdit = !!UI.editing; UI.editing = null;
+      const wasEdit = !!UI.editing; UI.editing = null; UI.sheet = false; renderSheet();
       toast(wasEdit ? 'Saved.' : dropped ? 'Added. It replaced the estimate for that day.' : 'Added.'); render();
-      const inp = $('#expForm [name=amount]'); if (inp && !wasEdit) inp.focus();
     },
     async booking(fd) {
       const cat = fd.get('cat'), status = fd.get('status'); let newStay = null; let price = num(fd.get('price')); if (!(price > 0)) return toast('Enter a price.');
@@ -631,6 +668,7 @@
 
   // ---------- events ----------
   document.addEventListener('click', async (ev) => {
+    if (ev.target.id === 'sheetWrap') { UI.sheet = false; UI.editing = null; UI.expDate = undefined; return renderSheet(); }
     if (UI.tripMenu && !ev.target.closest('#tripMenu, #tripPill')) { UI.tripMenu = false; renderTripMenu(); }
     const el = ev.target.closest('[data-act]'); if (!el) return;
     const a = el.dataset.act, id = el.dataset.id;
@@ -650,22 +688,27 @@
       S.settings.activeTripId = S.trips.length ? S.trips[S.trips.length - 1].id : null; await saveSettings(); UI.sim = null; UI.editTrip = false;
       toast('Trip deleted.'); return render();
     }
-    if (a === 'set-cat') { UI.expCat = el.dataset.cat; $$('#expForm .chip').forEach((c) => c.setAttribute('aria-pressed', c.dataset.cat === UI.expCat)); return syncForms(); }
+    if (a === 'add-exp') { UI.editing = null; UI.sheet = true; return renderSheet(); }
+    if (a === 'open-exp') { UI.editing = id; UI.sheet = true; return renderSheet(); }
+    if (a === 'close-sheet') { UI.sheet = false; UI.editing = null; UI.expDate = undefined; return renderSheet(); }
+    if (a === 'toggle-cats') { const l = $('#catList'); l.hidden = !l.hidden; return; }
+    if (a === 'set-cat') {
+      UI.expCat = el.dataset.cat; const ic = $('#itemIc'); ic.innerHTML = eicon(UI.expCat); ic.style.setProperty('--c', `var(--c-${UI.expCat})`);
+      $('#itemLabel').textContent = E.CAT_LABEL[UI.expCat]; $('#catList').hidden = true; return syncForms();
+    }
     if (a === 'new-trip') { UI.showTrip = !UI.showTrip; UI.editTrip = false; return render(); }
     if (a === 'stats-by') { UI.statsBy = el.dataset.by; return render(); }
     if (a === 'del-stay') { if (await ask('Remove this stay? Expenses are kept.')) { await remove('stays', id); render(); } return; }
     if (a === 'del-account') { if (S.expenses.some((e) => e.accountId === id) || S.transfers.some((t) => t.fromId === id || t.toId === id)) return toast('This account has transactions, so it cannot be removed.'); if (await ask('Remove this account?')) { await remove('accounts', id); render(); } return; }
     if (a === 'del-move') { await remove(el.dataset.store, id); return render(); }
-    if (a === 'edit-exp') { UI.editing = id; render(); return window.scrollTo(0, 0); }
-    if (a === 'cancel-edit') { UI.editing = null; return render(); }
     if (a === 'del-exp') {
       const e = S.expenses.find((x) => x.id === id); if (!await ask('Delete this expense? The money goes back to the account.')) return;
       if (e && e.bookingId) { const b = S.bookings.find((x) => x.id === e.bookingId); if (b) { b.status = 'booked'; delete b.expenseId; await save('bookings', b); } }
-      await remove('expenses', id); return render();
+      await remove('expenses', id); UI.sheet = false; UI.editing = null; renderSheet(); return render();
     }
     if (a === 'accept-day') return reviewDay(el.dataset.date, true);
     if (a === 'zero-day') return reviewDay(el.dataset.date, false);
-    if (a === 'add-for-day') { UI.expDate = el.dataset.date; render(); return window.scrollTo(0, 0); }
+    if (a === 'add-for-day') { UI.expDate = el.dataset.date; UI.editing = null; UI.sheet = true; return renderSheet(); }
     if (a === 'pay-booking') { UI.paying = UI.paying === id ? null : id; return render(); }
     if (a === 'del-booking') {
       const b = S.bookings.find((x) => x.id === id); if (!await ask('Delete this booking?' + (b && b.expenseId ? ' Its payment is deleted too and the money returns to the account.' : ''))) return;
