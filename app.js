@@ -70,7 +70,7 @@
     book: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     sim: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'
   };
-  const TABS = [['dash', 'Dashboard'], ['dest', 'Destinations'], ['acc', 'Accounts'], ['exp', 'Expenses'], ['book', 'Bookings'], ['sim', 'Simulator']];
+  const TABS = [['dash', 'Dashboard'], ['dest', 'Destinations'], ['acc', 'Accounts'], ['exp', 'Expenses'], ['sim', 'Simulator']];
 
   // ---------- shared text ----------
   function srcText(r) {
@@ -113,7 +113,7 @@
     const lr = S.settings.lastFullReconcile;
     if (!lr || E.dn(t) - E.dn(lr) > 7) A.push({ tone: 'info', text: lr ? `Last balance check was ${fdateY(lr)}.` : 'You have not checked your real balances yet.', tab: 'acc', label: 'Check balances' });
     f.warnings.forEach((w) => {
-      if (w.kind === 'beyond') A.push({ tone: 'bad', text: `Due after your money runs out: ${w.items.map((i) => esc(i.name)).join(', ')}.`, tab: 'book', label: 'See bookings' });
+      if (w.kind === 'beyond') A.push({ tone: 'bad', text: `Due after your money runs out: ${w.items.map((i) => esc(i.name)).join(', ')}.`, tab: 'exp', label: 'See upcoming' });
       if (w.kind === 'reserve-breach') A.push({ tone: 'bad', text: 'Your spendable money is already below your reserve. You are living on the reserve.', tab: 'sim', label: 'Try changes' });
       if (w.kind === 'no-data') A.push({ tone: 'info', text: 'No cost data for this country yet. Add price estimates in Settings, or log a few days.', tab: 'settings', label: 'Open settings' });
       if (w.kind === 'missing-rates') A.push({ tone: 'bad', text: `No exchange rate for ${w.cur.join(', ')}. Amounts are counted 1:1 until you add one.`, tab: 'settings', label: 'Add rate' });
@@ -288,9 +288,16 @@
     };
     return `<section class="exp-head"><p class="k">Spent${tr ? ' on ' + esc(tr.name) : ''}</p><div class="big">${mc(total)}</div>
       <p class="s">${list.length ? mc(total / days) + ' a day' : 'Nothing logged yet'}${todayTotal ? ' · today ' + mc(todayTotal) : ''}</p></section>
+    ${upcomingHtml()}
     ${reviewHtml(f)}
     <section>${groups.length ? groups.map((g) => `<div class="day-h"><span>${fdateY(g.d)}</span><b>${mc(g.sum)}</b></div><ul class="elist">${g.items.map(row).join('')}</ul>`).join('') : '<div class="empty"><b>No expenses yet</b><span class="muted">Tap "Add expense", type the amount and pick what it was.</span></div>'}</section>
-    <button class="fab" data-act="add-exp" type="button"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Add expense</button>`;
+    <button class="fab" data-act="add-exp" type="button"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Add</button>`;
+  }
+  // Bookings that are not fully paid yet: money you will owe, counted once on the due date.
+  function upcomingHtml() {
+    const list = S.bookings.filter((b) => b.status !== 'paid').sort((a, b) => ((a.date || a.checkIn || '') < (b.date || b.checkIn || '') ? -1 : 1));
+    if (!list.length) return '';
+    return `<section class="folds">${fold('upcoming', 'Upcoming', mc(list.reduce((s, b) => s + E.toMain(S, b.total, b.currency), 0)) + ' to pay', `<ul class="list">${list.map((b) => bookingRow(b)).join('')}</ul>`)}</section>`;
   }
   // The add / edit sheet. It lives outside #main so re-drawing the page never wipes what you are typing.
   function sheetHtml() {
@@ -298,10 +305,17 @@
     if (ed) UI.expCat = ed.category;
     const accSel = ed ? ed.accountId : UI.expAcc && S.accounts.some((a) => a.id === UI.expAcc) ? UI.expAcc : S.accounts[0].id;
     const nights = ed && ed.category === 'accommodation' ? E.nightsOf(ed.from || ed.date, ed.to || E.addDays(ed.from || ed.date, 1)) : 1;
-    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="${ed ? 'Edit expense' : 'Add expense'}">
-      <div class="sheet-h"><button type="button" class="link" data-act="close-sheet">Close</button><b>${ed ? 'Edit expense' : 'Add expense'}</b><span></span></div>
+    const later = !ed && UI.mode === 'later';
+    const seg = ed ? '' : `<div class="seg" role="group" aria-label="Paid or pay later"><button type="button" data-act="sheet-mode" data-mode="paid" aria-pressed="${!later}">Paid</button><button type="button" data-act="sheet-mode" data-mode="later" aria-pressed="${later}">Pay later</button></div>`;
+    const title = ed ? 'Edit expense' : later ? 'New booking' : 'Add expense';
+    if (later) return `<div class="sheet" role="dialog" aria-modal="true" aria-label="${title}">
+      <div class="sheet-h"><button type="button" class="link" data-act="close-sheet">Close</button><b>${title}</b><span></span></div>
+      <form data-form="booking" id="bookForm" class="sheet-f"><div class="sheet-body">${seg}${bookFormBody(UI.f)}</div>
+        <div class="sheet-foot"><button class="btn" type="submit">Add booking</button></div></form></div>`;
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-label="${title}">
+      <div class="sheet-h"><button type="button" class="link" data-act="close-sheet">Close</button><b>${title}</b><span></span></div>
       <form data-form="expense" id="expForm" class="sheet-f">
-        <div class="sheet-body">
+        <div class="sheet-body">${seg}
           <div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(ed ? ed.paidCur || ed.currency : accCur(accSel))}</select>
             <input name="amount" class="bigin" inputmode="decimal" required placeholder="0" autocomplete="off" aria-label="Amount" value="${ed ? (ed.paidAmount != null ? ed.paidAmount : ed.amount) : ''}"></div>
           <button type="button" class="srow" data-act="toggle-cats"><span class="eic" id="itemIc" ${catColor(UI.expCat)}>${eicon(UI.expCat)}</span><span class="lbl"><small>Item</small><b id="itemLabel">${E.CAT_LABEL[UI.expCat]}</b></span><i aria-hidden="true">›</i></button>
@@ -326,9 +340,9 @@
   function renderSheet() {
     const w = $('#sheetWrap'); if (!w) return;
     w.hidden = !UI.sheet; document.body.classList.toggle('sheet-open', !!UI.sheet);
-    if (!UI.sheet) { w.innerHTML = ''; return; }
+    if (!UI.sheet) { w.innerHTML = ''; UI.mode = 'paid'; return; }
     w.innerHTML = sheetHtml(); syncForms(); fitSheet();
-    const inp = $('#expForm [name=amount]'); if (inp) inp.focus();
+    const inp = $('#expForm [name=amount]') || $('#bookForm [name=price]'); if (inp) inp.focus();
   }
   if (window.visualViewport) { visualViewport.addEventListener('resize', fitSheet); visualViewport.addEventListener('scroll', fitSheet); }
   function reviewHtml(f) {
@@ -344,45 +358,34 @@
     </section>`;
   }
 
-  // ---------- Bookings ----------
+  // ---------- Bookings (shown under Expenses as "Upcoming") ----------
   const BTYPES = [['accommodation', 'Accommodation'], ['intl', 'International transport'], ['local', 'Local transport'], ['activities', 'Activity or tour'], ['other', 'Other']];
   const STATUS = { planned: 'Planned', booked: 'Booked, pay on arrival', paid: 'Paid' };
-  function viewBook(f) {
-    const list = S.bookings.slice().sort((a, b) => ((a.date || a.checkIn || '') < (b.date || b.checkIn || '') ? -1 : 1));
-    const unpaid = list.filter((b) => b.status !== 'paid');
+  // The "Pay later" form inside the add sheet (a booking: reserved now, paid later or partly paid).
+  function bookFormBody(f) {
     const def0 = (f.rates && f.rates.country && E.COUNTRY_CUR[f.rates.country]) || S.settings.mainCurrency;
     const def = currencies().includes(def0) ? def0 : S.settings.mainCurrency;
     const tr = f.trip, seen = {}; UI.cityList = [];
     (tr ? S.stays.filter((x) => x.tripId === tr.id).sort((a, b) => (a.start < b.start ? -1 : 1)) : []).forEach((x) => { const k = (x.city || '') + '|' + x.country; if (!seen[k]) { seen[k] = 1; UI.cityList.push({ city: x.city || '', country: x.country }); } });
     const here = tr ? E.stayFor(S, today(), tr.id) : null, hereIdx = here ? UI.cityList.findIndex((c) => c.city === (here.city || '') && c.country === here.country) : -1;
     const countries = Object.keys(S.settings.destPrices).sort();
-    if (UI.fold.addbook === undefined && !list.length) UI.fold.addbook = true;
-    return `<section><div class="head"><h2>Bookings</h2><small class="muted">${unpaid.length ? mc(unpaid.reduce((s, b) => s + E.toMain(S, b.total, b.currency), 0)) + ' still to pay' : ''}</small></div>
-      ${list.length ? `<ul class="list">${list.map((b) => bookingRow(b)).join('')}</ul>` : '<div class="empty"><b>No bookings yet</b><span class="muted">Add hostels, flights, trains and tours before you pay. Unpaid ones are counted as money you already owe, once.</span></div>'}</section>
-    <section class="folds">${fold('addbook', 'Add a booking', '+', `
-      <form class="form" data-form="booking" id="bookForm">
-        <div class="row"><label>Type<select name="cat">${BTYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
-          <label>Name<input name="name" required placeholder="Chiang Mai hostel" autocomplete="off"></label></div>
-        <div class="row" data-acc><label>City<select name="citySel">${UI.cityList.map((c, i) => `<option value="${i}" ${i === hereIdx ? 'selected' : ''}>${esc(c.city || 'Anywhere')}, ${esc(c.country)}</option>`).join('')}<option value="new" ${UI.cityList.length ? '' : 'selected'}>Another city…</option></select></label>
-          <label data-newcity hidden>City name<input name="city" placeholder="Beijing" autocomplete="off"></label>
-          <label data-newcity hidden>Country<input name="country" list="bookCountries" placeholder="China" autocomplete="off"></label>
-          <datalist id="bookCountries">${countries.map((c) => `<option>${esc(c)}</option>`).join('')}</datalist></div>
-        <div class="row"><label data-nonacc>Date<input type="date" name="date" value="${today()}"></label>
-          <label data-acc>Check-in<input type="date" name="in" value="${today()}"></label>
-          <label data-acc>Check-out<input type="date" name="out" value="${E.addDays(today(), 1)}"></label>
-          <label data-acc>Price is<select name="mode"><option value="total">Total for the stay</option><option value="night">Per night</option></select></label></div>
-        <div class="row" data-acc><label class="check"><input type="checkbox" name="split"> Shared room: count only my share</label>
-          <label data-people hidden>People sharing<input name="people" inputmode="numeric" value="2"></label></div>
-        <div class="row"><label>Price<input name="price" inputmode="decimal" required></label>
-          <label>Currency<select name="cur">${curOpts(def)}</select></label>
-          <label>Status<select name="status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>
-        <div class="row" data-dep><label>Paid already (deposit)<input name="deposit" inputmode="decimal" placeholder="0"></label>
-          <label data-depacc hidden>Deposit paid from<select name="dacc">${accOpts(UI.expAcc)}</select></label>
-          <label data-depacc hidden>Deposit paid on<input type="date" name="dpaid" value="${today()}"></label></div>
-        <div class="row" data-paid hidden><label>Paid from<select name="acc">${accOpts(UI.expAcc)}</select></label>
-          <label>Amount taken from account<input name="charged" inputmode="decimal" placeholder="same as price"></label>
-          <label>Paid on<input type="date" name="paidOn" value="${today()}"></label></div>
-        <div class="actions"><button class="btn" type="submit">Add booking</button></div></form>`)}</section>`;
+    return `<div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(def)}</select><input name="price" class="bigin" inputmode="decimal" required placeholder="0" autocomplete="off" aria-label="Price"></div>
+      <label class="srow2">Type<select name="cat">${BTYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+      <label class="srow2">Name<input name="name" required placeholder="Chiang Mai hostel" autocomplete="off"></label>
+      <label class="srow2" data-acc>City<select name="citySel">${UI.cityList.map((c, i) => `<option value="${i}" ${i === hereIdx ? 'selected' : ''}>${esc(c.city || 'Anywhere')}, ${esc(c.country)}</option>`).join('')}<option value="new" ${UI.cityList.length ? '' : 'selected'}>Another city…</option></select></label>
+      <label class="srow2" data-newcity hidden>City name<input name="city" placeholder="Beijing" autocomplete="off"></label>
+      <label class="srow2" data-newcity hidden>Country<input name="country" list="bookCountries" placeholder="China" autocomplete="off"></label>
+      <datalist id="bookCountries">${countries.map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
+      <label class="srow2" data-nonacc>Due date<input type="date" name="date" value="${today()}"></label>
+      <label class="srow2" data-acc>Check-in<input type="date" name="in" value="${today()}"></label>
+      <label class="srow2" data-acc>Check-out<input type="date" name="out" value="${E.addDays(today(), 1)}"></label>
+      <label class="srow2" data-acc>Price is<select name="mode"><option value="total">Total for the stay</option><option value="night">Per night</option></select></label>
+      <label class="srow2 check" data-acc><span>Shared room: count only my share</span><input type="checkbox" name="split"></label>
+      <label class="srow2" data-acc data-people hidden>People sharing<input name="people" inputmode="numeric" value="2"></label>
+      <label class="srow2">Status<select name="status">${['planned', 'booked'].map((k) => `<option value="${k}" ${k === 'booked' ? 'selected' : ''}>${STATUS[k]}</option>`).join('')}</select></label>
+      <label class="srow2">Paid already (deposit)<input name="deposit" inputmode="decimal" placeholder="0"></label>
+      <label class="srow2" data-depacc hidden>Deposit paid from<select name="dacc">${accOpts(UI.expAcc)}</select></label>
+      <label class="srow2" data-depacc hidden>Deposit paid on<input type="date" name="dpaid" value="${today()}"></label>`;
   }
   function bookingRow(b) {
     const nights = b.category === 'accommodation' && b.checkIn && b.checkOut ? E.nightsOf(b.checkIn, b.checkOut) : 0;
@@ -468,7 +471,7 @@
     UI.f = f;
     $('#tabs').innerHTML = TABS.map(([k, l]) => `<button data-act="tab" data-tab="${k}" ${UI.tab === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg><span>${l}</span></button>`).join('');
     const tr = f.trip; $('#tripPill').textContent = tr ? tr.name : 'No trip yet';
-    const views = { dash: viewDash, dest: viewDest, acc: viewAcc, exp: viewExp, book: viewBook, sim: viewSim, settings: viewSettings };
+    const views = { dash: viewDash, dest: viewDest, acc: viewAcc, exp: viewExp, sim: viewSim, settings: viewSettings };
     $('#main').innerHTML = views[UI.tab](f);
     syncForms(); setHdr(); renderTripMenu();
   }
@@ -490,9 +493,7 @@
     if (bf) {
       const acc = bf.cat.value === 'accommodation';
       $$('[data-acc]', bf).forEach((el) => (el.hidden = !acc)); $$('[data-nonacc]', bf).forEach((el) => (el.hidden = acc));
-      $('[data-paid]', bf).hidden = bf.status.value !== 'paid';
-      $('[data-dep]', bf).hidden = bf.status.value === 'paid';
-      $$('[data-depacc]', bf).forEach((el) => (el.hidden = bf.status.value === 'paid' || !(num(bf.deposit.value) > 0)));
+      $$('[data-depacc]', bf).forEach((el) => (el.hidden = !(num(bf.deposit.value) > 0)));
       $$('[data-newcity]', bf).forEach((el) => (el.hidden = !acc || bf.citySel.value !== 'new'));
       $('[data-people]', bf).hidden = !acc || !bf.split.checked;
     }
@@ -610,7 +611,7 @@
       await save('bookings', b);
       if (dep > 0) await payDeposit(b, fd.get('dacc'), dep, fd.get('dpaid'));
       if (status === 'paid') { if (!S.accounts.length) return toast('Add an account to pay from.'); await payBooking(b, fd.get('acc'), num(fd.get('charged')), fd.get('paidOn')); }
-      UI.fold.addbook = false; toast(newStay ? `Booking added. I also added a ${newStay.city || newStay.country} stay for those dates.` : 'Booking added.'); render();
+      UI.fold.upcoming = true; UI.sheet = false; renderSheet(); toast(newStay ? `Booking added. I also added a ${newStay.city || newStay.country} stay for those dates.` : 'Booking added.'); render();
     },
     async pay(fd, form) {
       const b = S.bookings.find((x) => x.id === form.dataset.id); UI.paying = null;
@@ -713,6 +714,7 @@
       S.settings.activeTripId = S.trips.length ? S.trips[S.trips.length - 1].id : null; await saveSettings(); UI.sim = null; UI.editTrip = false;
       toast('Trip deleted.'); return render();
     }
+    if (a === 'sheet-mode') { UI.mode = el.dataset.mode; return renderSheet(); }
     if (a === 'add-exp') { UI.editing = null; UI.sheet = true; return renderSheet(); }
     if (a === 'open-exp') { UI.editing = id; UI.sheet = true; return renderSheet(); }
     if (a === 'close-sheet') { UI.sheet = false; UI.editing = null; UI.expDate = undefined; return renderSheet(); }
@@ -804,7 +806,7 @@
   });
 
   // ---------- start ----------
-  const APP_VERSION = 'v0.10';
+  const APP_VERSION = 'v0.11';
   async function init() {
     const vEl = document.getElementById('ver'); if (vEl) vEl.textContent = APP_VERSION;
     let warned = 0;
@@ -816,7 +818,7 @@
     UI.expAcc = S.accounts[0] && S.accounts[0].id;
     render();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && !['exp', 'book', 'settings'].includes(UI.tab) && !document.activeElement.closest('form')) render(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !['exp', 'settings'].includes(UI.tab) && !document.activeElement.closest('form')) render(); });
   }
   window.TR = { get S() { return S; }, render, UI };
   init();
