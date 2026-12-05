@@ -806,7 +806,7 @@
   });
 
   // ---------- start ----------
-  const APP_VERSION = 'v0.11';
+  const APP_VERSION = 'v0.12';
   async function init() {
     const vEl = document.getElementById('ver'); if (vEl) vEl.textContent = APP_VERSION;
     let warned = 0;

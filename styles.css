@@ -38,7 +38,7 @@ button { cursor: pointer; }
 .mark::after { content: ""; position: absolute; left: 50%; top: 4px; bottom: 4px; width: 2px; transform: translateX(-50%); background: repeating-linear-gradient(to bottom, var(--marking) 0 4px, transparent 4px 7px); }
 .trip-pill { margin-left: auto; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #4a5b66; background: transparent; color: var(--marking); border-radius: 99px; padding: 5px 12px; font-size: .88rem; }
 .icon-btn { background: transparent; border: 0; color: var(--marking); padding: 6px; border-radius: 8px; display: grid; place-items: center; }
-.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(6, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .tabs button { background: none; border: 0; padding: 8px 2px 7px; display: grid; gap: 2px; justify-items: center; font-size: .68rem; color: var(--ink-2); min-height: 52px; }
 .tabs button svg { width: 22px; height: 22px; }
 .tabs button[aria-current="page"] { color: var(--lamp); font-weight: 650; box-shadow: inset 0 3px 0 var(--lamp); }
