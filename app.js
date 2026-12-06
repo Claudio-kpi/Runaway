@@ -28,6 +28,11 @@
   }
   const mc = (n) => money(n, S.settings.mainCurrency);
   const currencies = () => Object.keys(S.settings.rates).sort();
+  // New spending defaults to the currency of the country you are in; the account never decides it.
+  const defCur = (accId) => {
+    const tr = trip(), sy = tr ? E.stayFor(S, today(), tr.id) : null, c = sy && E.COUNTRY_CUR[sy.country];
+    return c && currencies().includes(c) ? c : accCur(accId);
+  };
   const curOpts = (sel) => currencies().map((c) => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
   const accOpts = (sel) => S.accounts.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} (${a.currency})</option>`).join('');
   const catColor = (c) => `style="--c:var(--c-${c})"`;
@@ -366,7 +371,7 @@
       <div class="sheet-h"><button type="button" class="link" data-act="close-sheet">Close</button><b>${title}</b><span></span></div>
       <form data-form="expense" id="expForm" class="sheet-f">
         <div class="sheet-body">${seg}${ed ? '' : quickHtml()}
-          <div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(ed ? ed.paidCur || ed.currency : accCur(accSel))}</select>
+          <div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(ed ? ed.paidCur || ed.currency : defCur(accSel))}</select>
             <input name="amount" class="bigin" inputmode="decimal" required placeholder="0" autocomplete="off" aria-label="Amount" value="${ed ? (ed.paidAmount != null ? ed.paidAmount : ed.amount) : ''}"></div>
           <button type="button" class="srow" data-act="toggle-cats"><span class="eic" id="itemIc" ${catColor(UI.expCat)}>${eicon(UI.expCat)}</span><span class="lbl"><small>Item</small><b id="itemLabel">${E.CAT_LABEL[UI.expCat]}</b></span><i aria-hidden="true">›</i></button>
           <div class="catlist" id="catList" hidden>${E.ALL_CATS.map((c) => `<button type="button" class="crow" data-act="set-cat" data-cat="${c}"><span class="eic" ${catColor(c)}>${eicon(c)}</span>${E.CAT_LABEL[c]}</button>`).join('')}</div>
@@ -415,7 +420,7 @@
   // Income form (inside the add sheet)
   function incomeFormBody(accSel) {
     const a0 = S.accounts.find((a) => a.id === accSel) || S.accounts[0];
-    return `<div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(a0.currency)}</select><input name="amount" class="bigin" inputmode="decimal" required placeholder="0" autocomplete="off" aria-label="Amount"></div>
+    return `<div class="amt-row"><select name="cur" aria-label="Currency">${curOpts(defCur(a0.id))}</select><input name="amount" class="bigin" inputmode="decimal" required placeholder="0" autocomplete="off" aria-label="Amount"></div>
       <label class="srow2">Source<input name="source" placeholder="Hostel work" autocomplete="off"></label>
       <label class="srow2">Deposit to<select name="acc">${accOpts(accSel)}</select></label>
       <label class="srow2">Date<input type="date" name="date" value="${today()}"></label>
@@ -451,17 +456,29 @@
       const amt = e.paidCur ? e.paidAmount : e.amount, cur = e.paidCur || e.currency, k = (e.note || e.category) + '|' + amt + cur;
       if (seen.has(k)) return; seen.add(k); reps.push({ e, amt, cur });
     });
-    return `<div class="qa"><label class="k" for="quick">Quick add: type it like a message</label><input id="quick" placeholder="45 cny metro" autocomplete="off" autocapitalize="off" enterkeyhint="done">
-      <div class="qprev" id="quickPrev"></div><button type="button" class="btn alt sm" data-act="quick-add">Add</button></div>
+    return `<div class="qa"><label class="k" for="quick">Quick add: type it like a message</label><input id="quick" placeholder="45 cny metro bank" autocomplete="off" autocapitalize="off" enterkeyhint="done">
+      <div class="qprev" id="quickPrev"></div><small class="muted">Add an account name to pay from it. Without one, the last account you used is taken.</small><button type="button" class="btn alt sm" data-act="quick-add">Add</button></div>
       ${reps.length ? `<div class="reps"><small class="muted">Repeat</small><div>${reps.map((r) => `<button type="button" class="chip" data-act="quick-repeat" data-id="${r.e.id}">↻ ${esc(r.e.note || E.CAT_LABEL[r.e.category].split(' (')[0])} · ${money(r.amt, r.cur)}</button>`).join('')}</div></div>` : ''}`;
+  }
+  // "45 cny metro bank" -> the account named "Bank" is used and its name is not kept in the note.
+  function quickParse(text) {
+    let txt = String(text || ''), acc = null;
+    const esc2 = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const a of S.accounts.slice().sort((x, y) => y.name.length - x.name.length)) {
+      if (!a.name.trim()) continue;
+      const re = new RegExp('(^|\\s)(?:(?:with|on|from|using)\\s+)?' + esc2(a.name.trim()) + '(?=\\s|$)', 'i');
+      if (re.test(txt)) { acc = a; txt = txt.replace(re, ' '); break; }
+    }
+    const q = E.parseQuick(txt, currencies(), today());
+    return q ? Object.assign(q, { acc }) : null;
   }
   function quickPreview() {
     const box = $('#quickPrev'), inp = $('#quick'); if (!box || !inp) return;
-    const q = E.parseQuick(inp.value, currencies(), today());
+    const q = quickParse(inp.value);
     if (!inp.value.trim()) { box.textContent = ''; return; }
     if (!q) { box.innerHTML = '<small class="muted">Start with the amount, for example 45 cny metro.</small>'; return; }
-    const acc = S.accounts.find((a) => a.id === UI.expAcc) || S.accounts[0];
-    box.innerHTML = [money(q.amount, q.cur || acc.currency), q.cat ? E.CAT_LABEL[q.cat].split(' (')[0] : 'Other', acc.name, q.date === today() ? 'Today' : 'Yesterday', q.note].filter(Boolean).map((t) => `<span class="chip">${esc(t)}</span>`).join('');
+    const acc = q.acc || S.accounts.find((a) => a.id === UI.expAcc) || S.accounts[0];
+    box.innerHTML = [money(q.amount, q.cur || defCur(acc.id)), q.cat ? E.CAT_LABEL[q.cat].split(' (')[0] : 'Other', acc.name, q.date === today() ? 'Today' : 'Yesterday', q.note].filter(Boolean).map((t) => `<span class="chip">${esc(t)}</span>`).join('');
   }
 
   // The "Pay later" form inside the add sheet (a booking: reserved now, paid later or partly paid).
@@ -859,10 +876,10 @@
     if (a === 'edit-target') { UI.editTarget = !UI.editTarget; return render(); }
     if (a === 'clear-target') { const tr = trip(); if (tr) { const t = Object.assign({}, tr); delete t.target; await save('trips', t); } UI.editTarget = false; return render(); }
     if (a === 'quick-add') {
-      const q = E.parseQuick(($('#quick') || {}).value, currencies(), today()); if (!q) return toast('Start with the amount, for example 45 cny metro.');
-      const acc = S.accounts.find((x) => x.id === UI.expAcc) || S.accounts[0];
+      const q = quickParse(($('#quick') || {}).value); if (!q) return toast('Start with the amount, for example 45 cny metro.');
+      const acc = q.acc || S.accounts.find((x) => x.id === UI.expAcc) || S.accounts[0];
       UI.expCat = q.cat || 'other'; UI.editing = null;
-      const vals = { amount: String(q.amount), cur: q.cur || acc.currency, acc: acc.id, date: q.date, note: q.note, nights: '1' };
+      const vals = { amount: String(q.amount), cur: q.cur || defCur(acc.id), acc: acc.id, date: q.date, note: q.note, nights: '1' };
       await handlers.expense({ get: (k) => (k in vals ? vals[k] : null) });
       if (!q.cat) toast('Added as Other. Tap it in the list to change the item.'); return;
     }
@@ -952,8 +969,8 @@
     }
     const f = t.form; if (!f) return;
     if (f.id === 'bookForm' && ['cat', 'status', 'citySel', 'split'].includes(t.name)) syncForms();
-    if (f.id === 'incForm') { if (t.name === 'acc') f.cur.value = accCur(t.value); syncForms(); }
-    if (f.id === 'expForm') { if (t.name === 'acc') f.cur.value = accCur(t.value); if (['acc', 'cur', 'split'].includes(t.name)) syncForms(); }
+    if (f.id === 'incForm') syncForms();
+    if (f.id === 'expForm') { if (['acc', 'cur', 'split'].includes(t.name)) syncForms(); }
     if (f.dataset.form === 'transfer' && ['from', 'to'].includes(t.name)) transferHint(f);
     if (t.dataset.simCheck) { UI.sim[t.dataset.simCheck] = t.checked; $('#simOut').innerHTML = simResult(UI.f); }
   });
@@ -978,7 +995,7 @@
   });
 
   // ---------- start ----------
-  const APP_VERSION = 'v0.13';
+  const APP_VERSION = 'v0.14';
   async function init() {
     const vEl = document.getElementById('ver'); if (vEl) vEl.textContent = APP_VERSION;
     let warned = 0;
