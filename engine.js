@@ -53,8 +53,8 @@
   function defaultSettings() {
     return {
       mainCurrency: 'AUD', rates: Object.assign({}, RATE_SEEDS), ratesConfirmed: false,
-      reserve: 0, window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
-      lastFullReconcile: null, activeTripId: null, destPrices: JSON.parse(JSON.stringify(DEST_SEEDS)), onboarded: false, dataV: 2
+      reserve: 0, reserves: [], incomes: [], window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
+      lastFullReconcile: null, activeTripId: null, destPrices: JSON.parse(JSON.stringify(DEST_SEEDS)), onboarded: false, dataV: 3
     };
   }
   function emptyState() {
@@ -63,7 +63,19 @@
 
   // Upgrade settings saved by an older version. Returns true when something changed (then save the settings).
   function migrate(S) {
-    const st = S.settings; if ((st.dataV || 1) >= 2) return false;
+    const st = S.settings; let changed = false;
+    if ((st.dataV || 1) < 2) { migrateV2(S); changed = true; }
+    if ((st.dataV || 1) < 3) {
+      if (!(st.reserves && st.reserves.length)) st.reserves = st.reserve > 0 ? [{ id: newId('r'), name: 'Reserve', amount: st.reserve }] : [];
+      if (!Array.isArray(st.incomes)) st.incomes = [];
+      st.dataV = 3; changed = true;
+    }
+    return changed;
+  }
+  const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const reserveTotal = (st) => (st.reserves || []).reduce((t, r) => t + (r.amount > 0 ? r.amount : 0), 0);
+  function migrateV2(S) {
+    const st = S.settings;
     const keep = new Set(KEEP_CUR); keep.add(st.mainCurrency);
     S.accounts.forEach((a) => keep.add(a.currency)); S.bookings.forEach((b) => keep.add(b.currency)); S.expenses.forEach((e) => keep.add(e.currency));
     Object.keys(st.rates).forEach((c) => { if (!keep.has(c)) delete st.rates[c]; });
@@ -74,7 +86,7 @@
       const p = st.destPrices[c], o = OLD_PRICES[c];
       if (p && [p.food, p.accommodation, p.local, p.activities, p.other].every((v, i) => v === o[i])) st.destPrices[c] = Object.assign({}, DEST_SEEDS[c]);
     });
-    st.dataV = 2; return true;
+    st.dataV = 2;
   }
 
   // ---- Money ----
@@ -99,17 +111,20 @@
     S.bookings.forEach((b) => need.add(b.currency));
     return [...need].filter((c) => c && !(S.settings.rates[c] > 0));
   }
-  function accountBalance(S, id) {
+  const realToday = () => ds(Math.floor(Date.now() / MS));
+  function accountBalance(S, id, asOf) {
     const a = S.accounts.find((x) => x.id === id);
     if (!a) return 0;
+    const upTo = asOf || realToday();
     let b = a.opening || 0;
+    for (const i of S.settings.incomes || []) if (i.accountId === id && i.date <= upTo) b += i.amount;
     for (const j of S.adjustments) if (j.accountId === id) b += j.amount;
     for (const t of S.transfers) { if (t.toId === id) b += t.amountIn; if (t.fromId === id) b -= t.amountOut; }
     for (const e of S.expenses) if (e.accountId === id && !e.noBalance) b -= e.amount;
     return b;
   }
-  function accountsTotal(S) {
-    return S.accounts.filter((a) => !a.excluded).reduce((s, a) => s + toMain(S, accountBalance(S, a.id), a.currency), 0);
+  function accountsTotal(S, asOf) {
+    return S.accounts.filter((a) => !a.excluded).reduce((s, a) => s + toMain(S, accountBalance(S, a.id, asOf), a.currency), 0);
   }
   const mainOf = (S, e) => (e.main != null ? e.main : toMain(S, e.amount, e.currency));
 
@@ -273,7 +288,7 @@
     ov = ov || {};
     const st = S.settings, trip = activeTrip(S, today);
     const rows = buildDays(S, today);
-    const total = accountsTotal(S);
+    const total = accountsTotal(S, today);
     const provRows = rows.filter((r) => r.prov && (!trip || r.tripId === trip.id) && (!st.lastFullReconcile || r.date > st.lastFullReconcile));
     const provisional = provRows.reduce((s, r) => s + PROV_CATS.reduce((t, c) => t + r.prov[c], 0), 0);
     const effective = total - provisional;
@@ -311,24 +326,31 @@
     };
     const lumpOn = (d, k) => unpaid.filter((c) => (k === 0 ? c.due <= today : c.due === d)).reduce((s, c) => s + c.amount, 0);
 
-    function run(money0) {
+    // Income that has not arrived yet (dated after today) is added on its day.
+    const incFuture = (st.incomes || []).filter((i) => i.date > today).map((i) => ({ date: i.date, main: toMain(S, i.amount, i.currency) }));
+    const incByDay = {}; incFuture.forEach((i) => (incByDay[i.date] = (incByDay[i.date] || 0) + i.main));
+    const incomeAhead = incFuture.reduce((t, i) => t + i.main, 0);
+    function run(money0, rec) {
       let money = money0 - (ov.oneOffEssential || 0), days = HORIZON, runOut = null, unlimited = true;
-      const curve = [];
+      const curve = [], path = {}, cost = {};
       for (let k = 0; k <= HORIZON; k++) {
         const d = addDays(today, k);
+        if (k > 0 && incByDay[d]) money += incByDay[d];
         const need = dayParts(d, k).total + lumpOn(d, k);
+        if (rec) cost[d] = need;
         if (need > money + 1e-9) {
           days = k === 0 ? 0 : k - 1 + (need > 0 ? Math.max(0, money) / need : 0);
           runOut = d; unlimited = false; break;
         }
         money -= need;
+        if (rec) path[d] = money;
         if (k % 3 === 0 || k < 3) curve.push({ d, money });
       }
-      return { days, runOut, unlimited, curve };
+      return { days, runOut, unlimited, curve, path, cost };
     }
 
     const spendable = effective - (st.reserve || 0) - commitments;
-    const normal = run(effective - (st.reserve || 0));
+    const normal = run(effective - (st.reserve || 0), true);
     const withReserve = run(effective);
     const todayParts = dayParts(addDays(today, 1), 1);
     const cur = ratesAt(today);
@@ -341,13 +363,105 @@
     if (cur.src === 'none') warnings.push({ kind: 'no-data' });
     const missing = missingRates(S); if (missing.length) warnings.push({ kind: 'missing-rates', cur: missing });
 
+    const todaySpent = S.expenses.filter((e) => e.date === today && (DAY_CATS.includes(e.category) || e.category === 'occasional') && !e.oneOff && (!trip || !e.tripId || e.tripId === trip.id)).reduce((t, e) => t + mainOf(S, e), 0);
+    let target = null;
+    if (trip && trip.target && trip.target > today) {
+      const n = dn(trip.target) - dn(today), inc = incFuture.filter((i) => i.date <= trip.target).reduce((t, i) => t + i.main, 0);
+      target = { date: trip.target, days: n, income: inc, afford: Math.max(0, (spendable + inc) / n) };
+    }
     return {
+      incomeAhead, todaySpent, target, path: normal.path, cost: normal.cost,
       today, trip, total, provisional, effective, reserve: st.reserve || 0, commitments, spendable,
       daily: todayParts, dailyTotal: todayParts.total, rates: cur, disc, accAvg: accommodationAverage(S, includePlanned),
       daysNormal: normal.days, runOut: normal.runOut, unlimitedNormal: normal.unlimited,
       daysReserve: withReserve.days, runOutReserve: withReserve.runOut, unlimitedReserve: withReserve.unlimited,
       curve: normal.curve, unpaid, warnings, unrecordedDays: provRows.map((r) => r.date)
     };
+  }
+
+  // ---- Spending pace: the last 7 days against your usual week ----
+  // Only everyday spending counts (food, transport, activities, other, souvenirs). Returns null when there is too little data.
+  function pace(S, today) {
+    const trip = activeTrip(S, today);
+    const ok = (e) => !e.fromEstimate && !e.oneOff && !e.fee && (DAY_CATS.includes(e.category) || e.category === 'occasional') && (!trip || !e.tripId || e.tripId === trip.id);
+    const list = S.expenses.filter(ok);
+    const wFrom = addDays(today, -6);
+    const week = list.filter((e) => e.date >= wFrom && e.date <= today);
+    if (new Set(week.map((e) => e.date)).size < 3) return null;
+    let pFrom = addDays(today, -34); if (trip && trip.start > pFrom) pFrom = trip.start;
+    const pTo = addDays(today, -7), span = dn(pTo) - dn(pFrom) + 1;
+    if (span < 10) return null;
+    const prior = list.filter((e) => e.date >= pFrom && e.date <= pTo);
+    if (new Set(prior.map((e) => e.date)).size < 4) return null;
+    const sum = (a) => a.reduce((t, e) => t + mainOf(S, e), 0);
+    const usual = (sum(prior) / span) * 7, thisWeek = sum(week);
+    if (!(usual > 0)) return null;
+    return { week: thisWeek, usual, pct: (thisWeek / usual - 1) * 100 };
+  }
+
+  // ---- Route: money left at the end of each planned stay, from the day-by-day forecast ----
+  function route(S, f) {
+    const tr = f.trip; if (!tr) return [];
+    return S.stays.filter((x) => x.tripId === tr.id && (!x.end || x.end >= f.today)).sort((a, b) => (a.start < b.start ? -1 : 1)).map((x) => {
+      const from = x.start > f.today ? x.start : f.today, to = x.end || null;
+      const n = to ? Math.max(1, dn(to) - dn(from)) : 0;
+      let sum = 0, cnt = 0;
+      for (let i = 0; i < (n || 30); i++) { const c = f.cost[addDays(from, i)]; if (c != null) { sum += c; cnt++; } }
+      const left = to ? f.path[addDays(to, -1)] : undefined;
+      const out = !f.unlimitedNormal && f.runOut && f.runOut >= from && (!to || f.runOut < to);
+      const after = !f.unlimitedNormal && f.runOut && f.runOut < from;
+      return { id: x.id, country: x.country, city: x.city, from, to, perDay: cnt ? sum / cnt : null, left: left != null ? left : null, runsOut: out ? f.runOut : null, notReached: !!after };
+    });
+  }
+  // Days you could travel if you spent like each country's typical day, from the money you have now.
+  function compareCountries(S, today, f) {
+    const trip = activeTrip(S, today), rows = buildDays(S, today), money = f.spendable + (f.incomeAhead || 0);
+    return Object.keys(S.settings.destPrices).sort().map((country) => {
+      const r = computeRates(S, rows, country, today, null, trip).rates;
+      const perDay = DAY_CATS.reduce((t, c) => t + r[c], 0) + r.accommodation + f.disc / 7;
+      const days = perDay > 0 ? Math.max(0, money) / perDay : null;
+      return { country, perDay, days, delta: days != null && !f.unlimitedNormal ? days - f.daysNormal : null };
+    });
+  }
+
+  // ---- Income: one record per payment date (repeats are expanded when you add them) ----
+  function incomeDates(first, repeat, until) {
+    const out = [first]; if (!repeat || repeat === 'none' || !until) return out;
+    const step = repeat === 'week' ? 7 : repeat === 'fortnight' ? 14 : 0;
+    const base = new Date(first + 'T00:00:00Z');
+    for (let i = 1; i <= 80; i++) {
+      let d;
+      if (step) d = addDays(first, step * i);
+      else { const t = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + i, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); t.setUTCDate(Math.min(base.getUTCDate(), last)); d = t.toISOString().slice(0, 10); }
+      if (d > until) break; out.push(d);
+    }
+    return out;
+  }
+
+  // ---- Quick add: "45 cny metro" -> { amount, cur, cat, note, date } ----
+  const QUICK_WORDS = {
+    local: ['metro', 'subway', 'bus', 'taxi', 'didi', 'uber', 'grab', 'train', 'tram', 'ferry', 'bike', 'scooter', 'transport', 'ticket'],
+    food: ['food', 'lunch', 'dinner', 'breakfast', 'noodles', 'noodle', 'rice', 'coffee', 'cafe', 'tea', 'snack', 'beer', 'drink', 'drinks', 'water', 'restaurant', 'ramen', 'pizza', 'groceries', 'market'],
+    accommodation: ['hostel', 'hotel', 'room', 'bed', 'airbnb', 'dorm'],
+    activities: ['tour', 'museum', 'entry', 'entrance', 'temple', 'park', 'show', 'concert', 'guide', 'hike', 'activity'],
+    intl: ['flight', 'plane', 'airline', 'visa'],
+    occasional: ['souvenir', 'gift', 'clothes', 'shirt', 'shoes', 'jacket', 'shopping']
+  };
+  function parseQuick(text, curs, today) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean); if (!words.length) return null;
+    let amount = null, cur = null, cat = null, date = today; const note = [];
+    for (const w of words) {
+      const lw = w.toLowerCase().replace(/[.,!?]+$/, '');
+      const num = lw.match(/^(\d+(?:[.,]\d+)?)([a-z]{3})?$/);
+      if (amount == null && num) { amount = parseFloat(num[1].replace(',', '.')); if (num[2] && curs.includes(num[2].toUpperCase())) cur = num[2].toUpperCase(); continue; }
+      if (!cur && /^[a-z]{3}$/.test(lw) && curs.includes(lw.toUpperCase())) { cur = lw.toUpperCase(); continue; }
+      if (lw === 'yesterday') { date = addDays(today, -1); continue; }
+      if (lw === 'today') continue;
+      if (!cat) for (const k of Object.keys(QUICK_WORDS)) if (QUICK_WORDS[k].includes(lw)) { cat = k; break; }
+      note.push(w);
+    }
+    if (!(amount > 0)) return null;
+    const n = note.join(' '); return { amount, cur, cat, date, note: n ? n[0].toUpperCase() + n.slice(1) : '' };
   }
 
   // ---- Statistics (by country, city or trip) ----
@@ -385,6 +499,6 @@
   return {
     DAY_CATS, PROV_CATS, ALL_CATS, CAT_LABEL, DEST_SEEDS, RATE_SEEDS, COUNTRY_CUR, STYLE_FACTOR, HORIZON,
     KEEP_CUR, dn, ds, addDays, nightsOf, migrate, accommodationRecords, accommodationAverage, defaultSettings, emptyState, toMain, fromMain, missingRates, accountBalance, accountsTotal, mainOf,
-    activeTrip, stayFor, buildDays, computeRates, autoDiscretionary, forecast, stats
+    activeTrip, stayFor, buildDays, computeRates, autoDiscretionary, forecast, stats, pace, route, compareCountries, incomeDates, parseQuick, reserveTotal, newId
   };
 });
