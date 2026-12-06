@@ -28,6 +28,11 @@
   }
   const mc = (n) => money(n, S.settings.mainCurrency);
   const currencies = () => Object.keys(S.settings.rates).sort();
+  // The account used first: your chosen default, otherwise the one you used last.
+  const defAcc = () => {
+    const ok = (id) => id && S.accounts.some((a) => a.id === id);
+    return ok(S.settings.defaultAccountId) ? S.settings.defaultAccountId : ok(UI.expAcc) ? UI.expAcc : S.accounts[0].id;
+  };
   // New spending defaults to the currency of the country you are in; the account never decides it.
   const defCur = (accId) => {
     const tr = trip(), sy = tr ? E.stayFor(S, today(), tr.id) : null, c = sy && E.COUNTRY_CUR[sy.country];
@@ -354,7 +359,7 @@
   function sheetHtml() {
     const ed = UI.editing ? S.expenses.find((e) => e.id === UI.editing) : null;
     if (ed) UI.expCat = ed.category;
-    const accSel = ed ? ed.accountId : UI.expAcc && S.accounts.some((a) => a.id === UI.expAcc) ? UI.expAcc : S.accounts[0].id;
+    const accSel = ed ? ed.accountId : defAcc();
     const nights = ed && ed.category === 'accommodation' ? E.nightsOf(ed.from || ed.date, ed.to || E.addDays(ed.from || ed.date, 1)) : 1;
     const later = !ed && UI.mode === 'later', inc = !ed && UI.mode === 'income';
     const seg = ed ? '' : `<div class="seg" role="group" aria-label="Paid, pay later or income"><button type="button" data-act="sheet-mode" data-mode="paid" aria-pressed="${!later && !inc}">Paid</button><button type="button" data-act="sheet-mode" data-mode="later" aria-pressed="${later}">Pay later</button><button type="button" data-act="sheet-mode" data-mode="income" aria-pressed="${inc}">Income</button></div>`;
@@ -409,7 +414,7 @@
       <p class="muted" style="margin-bottom:6px"><small>You recorded nothing on these days. The forecast counts an estimate, but your account balances are untouched until you accept it. Amounts are in ${S.settings.mainCurrency}.</small></p>
       ${rows.map((r) => `<div class="review" data-date="${r.date}"><div class="head" style="margin:0"><b>${fdate(r.date)}</b><small class="muted">${r.country ? esc(r.country) : ''}</small></div>
         <div class="row">${E.PROV_CATS.map((c) => `<label>${E.CAT_LABEL[c].split(' (')[0]}<input name="${c}" inputmode="decimal" value="${r.prov[c].toFixed(2)}"></label>`).join('')}
-          <label>Paid with<select name="acc">${accOpts(UI.expAcc)}</select></label></div>
+          <label>Paid with<select name="acc">${accOpts(defAcc())}</select></label></div>
         <div class="actions"><button class="btn sm" data-act="accept-day" data-date="${r.date}">Accept</button><button class="btn alt sm" data-act="zero-day" data-date="${r.date}">I spent nothing</button><button class="link" data-act="add-for-day" data-date="${r.date}">Enter real expenses</button></div></div>`).join('')}`)}
     </section>`;
   }
@@ -477,7 +482,7 @@
     const q = quickParse(inp.value);
     if (!inp.value.trim()) { box.textContent = ''; return; }
     if (!q) { box.innerHTML = '<small class="muted">Start with the amount, for example 45 cny metro.</small>'; return; }
-    const acc = q.acc || S.accounts.find((a) => a.id === UI.expAcc) || S.accounts[0];
+    const acc = q.acc || S.accounts.find((a) => a.id === defAcc()) || S.accounts[0];
     box.innerHTML = [money(q.amount, q.cur || defCur(acc.id)), q.cat ? E.CAT_LABEL[q.cat].split(' (')[0] : 'Other', acc.name, q.date === today() ? 'Today' : 'Yesterday', q.note].filter(Boolean).map((t) => `<span class="chip">${esc(t)}</span>`).join('');
   }
 
@@ -504,7 +509,7 @@
       <label class="srow2" data-acc data-people hidden>People sharing<input name="people" inputmode="numeric" value="2"></label>
       <label class="srow2">Status<select name="status">${['planned', 'booked'].map((k) => `<option value="${k}" ${k === 'booked' ? 'selected' : ''}>${STATUS[k]}</option>`).join('')}</select></label>
       <label class="srow2">Paid already (deposit)<input name="deposit" inputmode="decimal" placeholder="0"></label>
-      <label class="srow2" data-depacc hidden>Deposit paid from<select name="dacc">${accOpts(UI.expAcc)}</select></label>
+      <label class="srow2" data-depacc hidden>Deposit paid from<select name="dacc">${accOpts(defAcc())}</select></label>
       <label class="srow2" data-depacc hidden>Deposit paid on<input type="date" name="dpaid" value="${today()}"></label>`;
   }
   function bookingRow(b) {
@@ -570,9 +575,10 @@
     const st = S.settings;
     const prices = Object.keys(st.destPrices).sort();
     return `<section class="folds"><div class="head"><h2>Settings</h2></div>
-      ${fold('set-general', 'General', st.mainCurrency, `<form class="form" data-form="general">
+      ${fold('set-general', 'General', st.mainCurrency + (st.defaultAccountId ? ' · ' + esc(accName(st.defaultAccountId)) : ''), `<form class="form" data-form="general">
         <div class="row"><label>Main currency<select name="main">${curOpts(st.mainCurrency)}</select></label>
           </div>
+        <div class="row"><label>Default account<select name="defacc"><option value="">The last one I used</option>${S.accounts.map((a) => `<option value="${a.id}" ${a.id === st.defaultAccountId ? 'selected' : ''}>${esc(a.name)} (${a.currency})</option>`).join('')}</select></label></div>
         <div class="row"><label>Average spending over<select name="window">${[7, 14, 30].map((n) => `<option value="${n}" ${st.window === n ? 'selected' : ''}>last ${n} days</option>`).join('')}</select></label>
           <label>Switch to my own data after<select name="trust">${[3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${st.trustDays === n ? 'selected' : ''}>${n} logged days</option>`).join('')}</select></label>
           <label>Souvenirs and clothes per week<input name="disc" inputmode="decimal" value="${st.discretionaryWeekly == null ? '' : st.discretionaryWeekly}" placeholder="Automatic from last 30 days"></label></div>
@@ -764,7 +770,7 @@
         for (const e of S.expenses) { e.main = E.mainOf(S, e) * factor; await DB.put('expenses', e); }
         st.mainCurrency = main;
       }
-      (st.reserves || []).forEach((r) => (r.amount *= factor)); st.reserve = E.reserveTotal(st); st.window = +fd.get('window'); st.trustDays = +fd.get('trust');
+      (st.reserves || []).forEach((r) => (r.amount *= factor)); st.reserve = E.reserveTotal(st); st.defaultAccountId = fd.get('defacc') || ''; st.window = +fd.get('window'); st.trustDays = +fd.get('trust');
       const dv = num(fd.get('disc')); st.discretionaryWeekly = isNaN(dv) ? null : dv * factor; st.includePlanned = fd.get('planned') === 'on';
       await saveSettings(); UI.sim = null; toast('Saved.'); render();
     },
@@ -877,7 +883,7 @@
     if (a === 'clear-target') { const tr = trip(); if (tr) { const t = Object.assign({}, tr); delete t.target; await save('trips', t); } UI.editTarget = false; return render(); }
     if (a === 'quick-add') {
       const q = quickParse(($('#quick') || {}).value); if (!q) return toast('Start with the amount, for example 45 cny metro.');
-      const acc = q.acc || S.accounts.find((x) => x.id === UI.expAcc) || S.accounts[0];
+      const acc = q.acc || S.accounts.find((x) => x.id === defAcc()) || S.accounts[0];
       UI.expCat = q.cat || 'other'; UI.editing = null;
       const vals = { amount: String(q.amount), cur: q.cur || defCur(acc.id), acc: acc.id, date: q.date, note: q.note, nights: '1' };
       await handlers.expense({ get: (k) => (k in vals ? vals[k] : null) });
@@ -995,7 +1001,7 @@
   });
 
   // ---------- start ----------
-  const APP_VERSION = 'v0.14';
+  const APP_VERSION = 'v0.15';
   async function init() {
     const vEl = document.getElementById('ver'); if (vEl) vEl.textContent = APP_VERSION;
     let warned = 0;

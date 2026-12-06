@@ -53,7 +53,7 @@
   function defaultSettings() {
     return {
       mainCurrency: 'AUD', rates: Object.assign({}, RATE_SEEDS), ratesConfirmed: false,
-      reserve: 0, reserves: [], incomes: [], window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
+      reserve: 0, defaultAccountId: '', reserves: [], incomes: [], window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
       lastFullReconcile: null, activeTripId: null, destPrices: JSON.parse(JSON.stringify(DEST_SEEDS)), onboarded: false, dataV: 3
     };
   }
