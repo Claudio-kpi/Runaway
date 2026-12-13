@@ -53,7 +53,7 @@
   function defaultSettings() {
     return {
       mainCurrency: 'AUD', rates: Object.assign({}, RATE_SEEDS), ratesConfirmed: false,
-      reserve: 0, defaultAccountId: '', reserves: [], incomes: [], window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
+      reserve: 0, defaultAccountId: '', reserves: [], incomes: [], subs: [], window: 14, trustDays: 5, includePlanned: true, discretionaryWeekly: null,
       lastFullReconcile: null, activeTripId: null, destPrices: JSON.parse(JSON.stringify(DEST_SEEDS)), onboarded: false, dataV: 3
     };
   }
@@ -330,13 +330,17 @@
     const incFuture = (st.incomes || []).filter((i) => i.date > today).map((i) => ({ date: i.date, main: toMain(S, i.amount, i.currency) }));
     const incByDay = {}; incFuture.forEach((i) => (incByDay[i.date] = (incByDay[i.date] || 0) + i.main));
     const incomeAhead = incFuture.reduce((t, i) => t + i.main, 0);
+    // Subscriptions: each future charge is a fixed cost on its day (ov.cancelSubs = what if I cancel these).
+    const subByDay = {};
+    (st.subs || []).filter((x) => !x.paused && !(ov.cancelSubs || []).includes(x.id)).forEach((x) => subDates(x, addDays(today, 1), addDays(today, HORIZON)).forEach((d) => { subByDay[d] = (subByDay[d] || 0) + toMain(S, x.amount, x.currency); }));
+    const subsMonthly = (st.subs || []).filter((x) => !x.paused && !(ov.cancelSubs || []).includes(x.id)).reduce((t, x) => t + subPerDay(S, x) * (365.25 / 12), 0);
     function run(money0, rec) {
       let money = money0 - (ov.oneOffEssential || 0), days = HORIZON, runOut = null, unlimited = true;
       const curve = [], path = {}, cost = {};
       for (let k = 0; k <= HORIZON; k++) {
         const d = addDays(today, k);
         if (k > 0 && incByDay[d]) money += incByDay[d];
-        const need = dayParts(d, k).total + lumpOn(d, k);
+        const need = dayParts(d, k).total + lumpOn(d, k) + (subByDay[d] || 0);
         if (rec) cost[d] = need;
         if (need > money + 1e-9) {
           days = k === 0 ? 0 : k - 1 + (need > 0 ? Math.max(0, money) / need : 0);
@@ -367,10 +371,11 @@
     let target = null;
     if (trip && trip.target && trip.target > today) {
       const n = dn(trip.target) - dn(today), inc = incFuture.filter((i) => i.date <= trip.target).reduce((t, i) => t + i.main, 0);
-      target = { date: trip.target, days: n, income: inc, afford: Math.max(0, (spendable + inc) / n) };
+      const subsTo = Object.keys(subByDay).filter((d) => d <= trip.target).reduce((t, d) => t + subByDay[d], 0);
+      target = { date: trip.target, days: n, income: inc, subs: subsTo, afford: Math.max(0, (spendable + inc - subsTo) / n) };
     }
     return {
-      incomeAhead, todaySpent, target, path: normal.path, cost: normal.cost,
+      incomeAhead, subsMonthly, todaySpent, target, path: normal.path, cost: normal.cost,
       today, trip, total, provisional, effective, reserve: st.reserve || 0, commitments, spendable,
       daily: todayParts, dailyTotal: todayParts.total, rates: cur, disc, accAvg: accommodationAverage(S, includePlanned),
       daysNormal: normal.days, runOut: normal.runOut, unlimitedNormal: normal.unlimited,
@@ -425,6 +430,24 @@
   }
 
   // ---- Income: one record per payment date (repeats are expanded when you add them) ----
+  // ---- Subscriptions: dates a fixed charge falls on (monthly, yearly or every 2 weeks), inclusive range ----
+  function subDates(sub, from, to) {
+    const out = []; if (!sub || !sub.start) return out;
+    if (sub.period === '2weeks') {
+      let d = sub.start; if (d < from) d = addDays(d, 14 * Math.ceil((dn(from) - dn(d)) / 14));
+      for (; d <= to && out.length < 400; d = addDays(d, 14)) out.push(d); return out;
+    }
+    const p = sub.start.split('-').map(Number), step = sub.period === 'year' ? 12 : 1;
+    for (let i = 0; i < 400; i++) {
+      const mi = p[1] - 1 + i * step, y = p[0] + Math.floor(mi / 12), m = ((mi % 12) + 12) % 12;
+      const day = Math.min(p[2], new Date(Date.UTC(y, m + 1, 0)).getUTCDate());
+      const d = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+      if (d > to) break; if (d >= from) out.push(d);
+    }
+    return out;
+  }
+  const SUB_DAYS = { month: 365.25 / 12, year: 365.25, '2weeks': 14 };
+  const subPerDay = (S, sub) => toMain(S, sub.amount, sub.currency) / (SUB_DAYS[sub.period] || SUB_DAYS.month);
   function incomeDates(first, repeat, until) {
     const out = [first]; if (!repeat || repeat === 'none' || !until) return out;
     const step = repeat === 'week' ? 7 : repeat === 'fortnight' ? 14 : 0;
@@ -450,6 +473,7 @@
   function parseQuick(text, curs, today) {
     const words = String(text || '').trim().split(/\s+/).filter(Boolean); if (!words.length) return null;
     let amount = null, cur = null, cat = null, date = today; const note = [];
+    const day = ['day', 'total'].includes(words[0].toLowerCase()); if (day) words.shift();
     for (const w of words) {
       const lw = w.toLowerCase().replace(/[.,!?]+$/, '');
       const num = lw.match(/^(\d+(?:[.,]\d+)?)([a-z]{3})?$/);
@@ -461,7 +485,7 @@
       note.push(w);
     }
     if (!(amount > 0)) return null;
-    const n = note.join(' '); return { amount, cur, cat, date, note: n ? n[0].toUpperCase() + n.slice(1) : '' };
+    const n = note.join(' '); return { amount, cur, cat, date, note: n ? n[0].toUpperCase() + n.slice(1) : '', day };
   }
 
   // ---- Statistics (by country, city or trip) ----
@@ -499,6 +523,6 @@
   return {
     DAY_CATS, PROV_CATS, ALL_CATS, CAT_LABEL, DEST_SEEDS, RATE_SEEDS, COUNTRY_CUR, STYLE_FACTOR, HORIZON,
     KEEP_CUR, dn, ds, addDays, nightsOf, migrate, accommodationRecords, accommodationAverage, defaultSettings, emptyState, toMain, fromMain, missingRates, accountBalance, accountsTotal, mainOf,
-    activeTrip, stayFor, buildDays, computeRates, autoDiscretionary, forecast, stats, pace, route, compareCountries, incomeDates, parseQuick, reserveTotal, newId
+    activeTrip, stayFor, buildDays, computeRates, autoDiscretionary, forecast, stats, pace, route, compareCountries, incomeDates, subDates, subPerDay, parseQuick, reserveTotal, newId
   };
 });

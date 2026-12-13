@@ -295,9 +295,28 @@ t('route lists stays with money left at the end of each one', () => {
 });
 t('quick add understands amount, currency, item and day', () => {
   const c = ['AUD', 'CNY'];
-  assert.deepStrictEqual(E.parseQuick('45 cny metro', c, '2027-06-06'), { amount: 45, cur: 'CNY', cat: 'local', date: '2027-06-06', note: 'Metro' });
+  assert.deepStrictEqual(E.parseQuick('45 cny metro', c, '2027-06-06'), { amount: 45, cur: 'CNY', cat: 'local', date: '2027-06-06', note: 'Metro', day: false });
   const y = E.parseQuick('12,5 noodles yesterday', c, '2027-06-06'); assert.strictEqual(y.amount, 12.5); assert.strictEqual(y.cat, 'food'); assert.strictEqual(y.date, '2027-06-05');
   assert.strictEqual(E.parseQuick('metro', c, '2027-06-06'), null);
+});
+t('quick add "day 180" means a whole-day total', () => {
+  const q = E.parseQuick('day 180 cny yesterday', ['CNY'], '2027-06-06');
+  assert.strictEqual(q.day, true); assert.strictEqual(q.amount, 180); assert.strictEqual(q.cur, 'CNY'); assert.strictEqual(q.date, '2027-06-05');
+  assert.strictEqual(E.parseQuick('45 metro', ['CNY'], '2027-06-06').day, false);
+});
+t('subscriptions: dates for monthly, yearly and every 2 weeks', () => {
+  assert.deepStrictEqual(E.subDates({ start: '2027-01-31', period: 'month' }, '2027-01-01', '2027-04-30'), ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
+  assert.deepStrictEqual(E.subDates({ start: '2026-03-03', period: 'year' }, '2026-12-01', '2028-12-31'), ['2027-03-03', '2028-03-03']);
+  assert.deepStrictEqual(E.subDates({ start: '2027-01-06', period: '2weeks' }, '2027-01-10', '2027-02-10'), ['2027-01-20', '2027-02-03']);
+});
+t('subscriptions lower the days left and cancelling one gives them back', () => {
+  const S = E.emptyState(); S.settings.mainCurrency = 'USD'; S.settings.rates = { USD: 1 }; S.accounts.push({ id: 'a', name: 'A', currency: 'USD', opening: 3000 });
+  S.trips.push({ id: 't', name: 'T', start: '2027-06-01' }); S.settings.activeTripId = 't';
+  ['2027-06-01', '2027-06-02'].forEach((d, i) => S.expenses.push({ id: 'e' + i, date: d, category: 'food', amount: 40, currency: 'USD', accountId: 'a', main: 40, tripId: 't' }));
+  S.settings.subs = [{ id: 's1', name: 'Adobe', amount: 30, currency: 'USD', accountId: 'a', period: 'month', start: '2027-06-10' }];
+  const f0 = E.forecast(S, '2027-06-02'), f1 = E.forecast(S, '2027-06-02', { cancelSubs: ['s1'] }), f2 = E.forecast(Object.assign(S, { settings: Object.assign(S.settings, { subs: [] }) }), '2027-06-02');
+  assert.ok(f0.daysNormal < f1.daysNormal, 'cancel adds days'); assert.ok(Math.abs(f1.daysNormal - f2.daysNormal) < 1e-9);
+  assert.ok(Math.abs(E.subPerDay(S, { amount: 30, currency: 'USD', period: 'month' }) - 30 / 30.4375) < 1e-9);
 });
 t('old reserve becomes a named reserve when settings are upgraded', () => {
   const S = E.emptyState(); S.settings.dataV = 2; S.settings.reserve = 300; S.settings.reserves = [];
