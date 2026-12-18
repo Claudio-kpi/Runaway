@@ -318,6 +318,25 @@ t('subscriptions lower the days left and cancelling one gives them back', () => 
   assert.ok(f0.daysNormal < f1.daysNormal, 'cancel adds days'); assert.ok(Math.abs(f1.daysNormal - f2.daysNormal) < 1e-9);
   assert.ok(Math.abs(E.subPerDay(S, { amount: 30, currency: 'USD', period: 'month' }) - 30 / 30.4375) < 1e-9);
 });
+t('paid now for a later day does not count today; no bed tonight removes the bed estimate', () => {
+  const S = E.emptyState(); S.settings.mainCurrency = 'USD'; S.settings.rates = { USD: 1 }; S.accounts.push({ id: 'a', name: 'A', currency: 'USD', opening: 3000 });
+  S.trips.push({ id: 't', name: 'T', start: '2027-06-01' }); S.settings.activeTripId = 't';
+  const add = (id, d, c, v, x) => S.expenses.push(Object.assign({ id, date: d, category: c, amount: v, currency: 'USD', accountId: 'a', main: v, tripId: 't' }, x || {}));
+  ['2027-06-01', '2027-06-02'].forEach((d, i) => { add('f' + i, d, 'food', 40); add('b' + i, d, 'accommodation', 30, { from: d, to: E.addDays(d, 1) }); });
+  add('tour', '2027-06-03', 'activities', 100, { useDate: '2027-06-10' }); add('lunch', '2027-06-03', 'food', 15);
+  const f = E.forecast(S, '2027-06-03'); assert.strictEqual(f.todaySpent, 15); assert.strictEqual(f.todayByCat.food, 15); assert.strictEqual(f.todayByCat.activities, 0);
+  const a = E.forecast(S, '2027-06-03'); S.settings.noBed = '2027-06-03'; const b = E.forecast(S, '2027-06-03');
+  assert.ok(b.daysNormal > a.daysNormal, 'no bed tonight gives days back');
+});
+t('groceries for N days: money leaves once, spending spreads over N days', () => {
+  const S = E.emptyState(); S.settings.mainCurrency = 'USD'; S.settings.rates = { USD: 1 }; S.accounts.push({ id: 'a', name: 'A', currency: 'USD', opening: 3000 });
+  S.trips.push({ id: 't', name: 'T', start: '2027-06-01' }); S.settings.activeTripId = 't';
+  S.expenses.push({ id: 'g', date: '2027-06-03', category: 'food', amount: 60, currency: 'USD', accountId: 'a', main: 60, tripId: 't', lasts: 6, note: 'Groceries' });
+  const f = E.forecast(S, '2027-06-03');
+  assert.strictEqual(Math.round(f.todaySpent), 10); assert.strictEqual(Math.round(f.pantry), 50); assert.strictEqual(f.pantryDays, 5);
+  assert.strictEqual(E.accountBalance(S, 'a', '2027-06-03'), 2940, 'full amount leaves once');
+  assert.strictEqual(Math.round(f.total), 2940);
+});
 t('old reserve becomes a named reserve when settings are upgraded', () => {
   const S = E.emptyState(); S.settings.dataV = 2; S.settings.reserve = 300; S.settings.reserves = [];
   assert.strictEqual(E.migrate(S), true); assert.strictEqual(S.settings.reserves[0].amount, 300); assert.strictEqual(E.reserveTotal(S.settings), 300); assert.strictEqual(E.migrate(S), false);

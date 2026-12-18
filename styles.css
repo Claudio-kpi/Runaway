@@ -2,7 +2,7 @@
   --bg: #e8ecee; --surface: #f6f8f9; --panel: #dde4e8; --ink: #14212a; --ink-2: #4d5f6b; --line: #c5d0d6;
   --asphalt: #243039; --marking: #f4f6f7; --lamp: #0a7f84; --lamp-ink: #ffffff; --amber: #e5a912; --amber-ink: #3d2d00;
   --alert: #b73423; --ok: #2b8656;
-  --c-food: #d9822b; --c-accommodation: #4a6fa5; --c-local: #0a7f84; --c-activities: #8a5fb3; --c-intl: #5b6b78; --c-occasional: #c2517a; --c-other: #8c8f3a;
+  --c-food: #d9822b; --c-accommodation: #4a6fa5; --c-local: #0a7f84; --c-activities: #8a5fb3; --c-intl: #5b6b78; --c-occasional: #c2517a; --c-other: #8c8f3a; --c-subs: #b0562f; --c-fee: #6d7fcc;
   --r: 14px; --gut: 16px;
   --font: ui-sans-serif, -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
 }
@@ -322,3 +322,31 @@ button.chip { cursor: pointer; }
 .cmp3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 10px; text-align: center; }
 .cmp3 > div { background: var(--panel); border-radius: 10px; padding: 8px 4px; } .cmp3 small { display: block; } .cmp3 b { font-size: .95rem; }
 .cmp3 .on { background: var(--lamp); color: var(--lamp-ink); }
+
+/* v18 */
+.sheet-foot .btn:not(.alt) { flex: 2; } .sheet-foot .btn.alt { flex: 1; }
+.grab { display: block; width: 42px; height: 5px; border-radius: 3px; background: var(--line); margin: 8px auto 0; flex: none; }
+.today .lv { margin-top: 8px; border-top: 1px solid var(--line); }
+.tile.tot small { color: inherit; opacity: .85; }
+
+/* v18 batch 2: summary donut, money in and out */
+.linkrow { margin: 0 0 10px; text-align: center; }
+.sum-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.sum-top select { flex: 1; min-width: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); padding: 8px 12px; font: inherit; }
+.seg button.on { background: var(--lamp); color: var(--lamp-ink); font-weight: 650; }
+.donut-wrap { position: relative; width: 210px; height: 210px; margin: 4px auto 10px; }
+.donut { width: 100%; height: 100%; } .donut circle[data-act] { cursor: pointer; }
+.donut-c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; }
+.donut-c small { color: var(--ink-2); } .donut-c b { font-size: 1.2rem; }
+.sum-leg, .sum-bars { list-style: none; margin: 0; padding: 0; }
+.sum-leg li { display: grid; grid-template-columns: 14px 1fr auto auto; gap: 8px; align-items: center; padding: 8px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+.sum-leg li.on { background: var(--panel); }
+.sum-leg i { width: 12px; height: 12px; border-radius: 3px; display: block; }
+.sum-leg small { min-width: 78px; text-align: right; color: var(--ink-2); }
+.sum-bars li { display: grid; grid-template-columns: 38% 1fr 40px; gap: 8px; align-items: center; padding: 6px 0; cursor: pointer; }
+.sum-bars .bar { background: var(--panel); border-radius: 6px; height: 14px; overflow: hidden; } .sum-bars .bar i { display: block; height: 100%; border-radius: 6px; }
+.sum-bars b { text-align: right; }
+/* v19: version label sits above the tab bar on phones (was hidden behind it) */
+@media (max-width: 899px) { .ver { right: auto; left: 10px; bottom: calc(58px + env(safe-area-inset-bottom)); z-index: 31; } }

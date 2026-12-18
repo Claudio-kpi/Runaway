@@ -19,6 +19,8 @@
   const addDays = (s, k) => ds(dn(s) + k);
 
   // Categories
+  // Paid now for a later day (a tour next week) or a one-off: not part of the daily run-rate and not today's spending.
+  const isLump = (e) => !!(e.oneOff || (e.useDate && e.useDate > e.date));
   const DAY_CATS = ['food', 'local', 'activities', 'other']; // feed the daily run-rate
   const PROV_CATS = ['food', 'local', 'other'];              // estimated for unrecorded days
   const DAILY_TYPES = new Set(['food', 'local', 'activities', 'other', 'occasional']); // entering one of these = "I logged this day"
@@ -214,7 +216,7 @@
         const ex = (byDate[d] || []).filter((e) => !e.tripId || e.tripId === trip.id);
         const logged = ex.some((e) => DAILY_TYPES.has(e.category)) || reviewed.has(trip.id + '|' + d);
         const cats = { accommodation: night[d] || 0 };
-        for (const c of DAY_CATS) cats[c] = ex.filter((e) => e.category === c && !e.oneOff).reduce((s, e) => s + mainOf(S, e), 0);
+        for (const c of DAY_CATS) cats[c] = ex.filter((e) => e.category === c && !isLump(e)).reduce((s, e) => s + mainOf(S, e), 0);
         const row = { date: d, tripId: trip.id, country: st ? st.country : null, city: st ? st.city : null, stayId: st ? st.id : null, logged, cats, prov: null };
         if (!logged) {
           const r = computeRates(S, rows, row.country, d, row.stayId, trip);
@@ -284,11 +286,25 @@
   // ---- Forecast ----
   // ov (overrides, used by the simulator): food/local/activities/other (per day), accommodation (per night),
   // discretionaryWeekly, oneOffEssential (money spent once, now), includePlanned.
+  // Groceries "for N days": the money leaves the account once (real expense), but spending is counted as N equal daily pieces.
+  function withPieces(S) {
+    if (!S.expenses.some((e) => e.lasts > 1)) return S;
+    const ex = [];
+    for (const e of S.expenses) {
+      if (!(e.lasts > 1)) { ex.push(e); continue; }
+      const n = e.lasts;
+      for (let i = 0; i < n; i++) ex.push(Object.assign({}, e, { id: e.id + '#' + i, piece: true, date: addDays(e.date, i), amount: e.amount / n, main: e.main != null ? e.main / n : undefined, paidAmount: e.paidAmount != null ? e.paidAmount / n : undefined, noBalance: true, lasts: 0 }));
+    }
+    return Object.assign({}, S, { expenses: ex });
+  }
   function forecast(S, today, ov) {
     ov = ov || {};
+    const S0 = S; S = withPieces(S0);
     const st = S.settings, trip = activeTrip(S, today);
     const rows = buildDays(S, today);
-    const total = accountsTotal(S, today);
+    const total = accountsTotal(S0, today);
+    const pantryOn = {}; S.expenses.forEach((e) => { if (e.piece && e.date > today && (!trip || !e.tripId || e.tripId === trip.id)) pantryOn[e.date] = (pantryOn[e.date] || 0) + mainOf(S, e); });
+    const pantry = Object.values(pantryOn).reduce((a, b) => a + b, 0), pantryDays = Object.keys(pantryOn).length;
     const provRows = rows.filter((r) => r.prov && (!trip || r.tripId === trip.id) && (!st.lastFullReconcile || r.date > st.lastFullReconcile));
     const provisional = provRows.reduce((s, r) => s + PROV_CATS.reduce((t, c) => t + r.prov[c], 0), 0);
     const effective = total - provisional;
@@ -313,13 +329,14 @@
       if (!cache[key]) cache[key] = computeRates(S, rows, sy ? sy.country : null, today, sy ? sy.id : null, trip);
       return cache[key];
     };
-    const todayAct = {}; DAY_CATS.forEach((c) => (todayAct[c] = S.expenses.filter((e) => e.date === today && e.category === c && !e.oneOff && (!trip || !e.tripId || e.tripId === trip.id)).reduce((s, e) => s + mainOf(S, e), 0)));
+    const todayAct = {}; DAY_CATS.forEach((c) => (todayAct[c] = S.expenses.filter((e) => e.date === today && e.category === c && !isLump(e) && (!trip || !e.tripId || e.tripId === trip.id)).reduce((s, e) => s + mainOf(S, e), 0)));
 
     const disc = ov.discretionaryWeekly != null ? ov.discretionaryWeekly : st.discretionaryWeekly != null ? st.discretionaryWeekly : autoDiscretionary(S, today, trip);
     const dayParts = (d, k) => {
       const r = ratesAt(d).rates, p = {};
       DAY_CATS.forEach((c) => { p[c] = ov[c] != null ? ov[c] : r[c]; if (k === 0) p[c] = Math.max(0, p[c] - todayAct[c]); });
-      p.accommodation = covered.has(d) ? 0 : ov.accommodation != null ? ov.accommodation : r.accommodation;
+      if (k > 0 && pantryOn[d]) p.food = Math.max(0, p.food - pantryOn[d]);
+      p.accommodation = covered.has(d) || d === st.noBed ? 0 : ov.accommodation != null ? ov.accommodation : r.accommodation;
       p.discretionary = disc / 7;
       p.total = DAY_CATS.reduce((s, c) => s + p[c], 0) + p.accommodation + p.discretionary;
       return p;
@@ -367,7 +384,9 @@
     if (cur.src === 'none') warnings.push({ kind: 'no-data' });
     const missing = missingRates(S); if (missing.length) warnings.push({ kind: 'missing-rates', cur: missing });
 
-    const todaySpent = S.expenses.filter((e) => e.date === today && (DAY_CATS.includes(e.category) || e.category === 'occasional') && !e.oneOff && (!trip || !e.tripId || e.tripId === trip.id)).reduce((t, e) => t + mainOf(S, e), 0);
+    const todaySpent = S.expenses.filter((e) => e.date === today && (DAY_CATS.includes(e.category) || e.category === 'occasional') && !isLump(e) && (!trip || !e.tripId || e.tripId === trip.id)).reduce((t, e) => t + mainOf(S, e), 0);
+    const todayByCat = { food: 0, local: 0, activities: 0, other: 0 };
+    S.expenses.filter((x) => x.date === today && !isLump(x) && (!trip || !x.tripId || x.tripId === trip.id)).forEach((x) => { const k = x.category === 'occasional' ? 'other' : x.category; if (k in todayByCat) todayByCat[k] += mainOf(S, x); });
     let target = null;
     if (trip && trip.target && trip.target > today) {
       const n = dn(trip.target) - dn(today), inc = incFuture.filter((i) => i.date <= trip.target).reduce((t, i) => t + i.main, 0);
@@ -375,7 +394,7 @@
       target = { date: trip.target, days: n, income: inc, subs: subsTo, afford: Math.max(0, (spendable + inc - subsTo) / n) };
     }
     return {
-      incomeAhead, subsMonthly, todaySpent, target, path: normal.path, cost: normal.cost,
+      incomeAhead, subsMonthly, pantry, pantryDays, todaySpent, todayByCat, target, path: normal.path, cost: normal.cost,
       today, trip, total, provisional, effective, reserve: st.reserve || 0, commitments, spendable,
       daily: todayParts, dailyTotal: todayParts.total, rates: cur, disc, accAvg: accommodationAverage(S, includePlanned),
       daysNormal: normal.days, runOut: normal.runOut, unlimitedNormal: normal.unlimited,
@@ -388,7 +407,7 @@
   // Only everyday spending counts (food, transport, activities, other, souvenirs). Returns null when there is too little data.
   function pace(S, today) {
     const trip = activeTrip(S, today);
-    const ok = (e) => !e.fromEstimate && !e.oneOff && !e.fee && (DAY_CATS.includes(e.category) || e.category === 'occasional') && (!trip || !e.tripId || e.tripId === trip.id);
+    const ok = (e) => !e.fromEstimate && !isLump(e) && !e.fee && (DAY_CATS.includes(e.category) || e.category === 'occasional') && (!trip || !e.tripId || e.tripId === trip.id);
     const list = S.expenses.filter(ok);
     const wFrom = addDays(today, -6);
     const week = list.filter((e) => e.date >= wFrom && e.date <= today);
